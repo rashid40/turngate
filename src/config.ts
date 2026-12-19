@@ -1,4 +1,4 @@
-export type Mode = 'gate' | 'report'
+export type Mode = 'gate' | 'report' | 'sweep'
 
 export interface Config {
   mode: Mode
@@ -12,6 +12,8 @@ export interface Config {
   prNumber?: number
   /** JSON of `needs` from the workflow, used in report mode. */
   results?: string
+  /** Workflow file the sweep starts for settled PRs, e.g. "ci.yml". */
+  workflow: string
 }
 
 export type InputReader = (name: string) => string
@@ -46,8 +48,8 @@ function parseBool(name: string, raw: string): boolean {
 
 export function parseConfig(input: InputReader): Config {
   const modeRaw = input('mode').trim().toLowerCase() || 'gate'
-  if (modeRaw !== 'gate' && modeRaw !== 'report') {
-    throw new Error(`Input "mode" must be "gate" or "report", got "${modeRaw}".`)
+  if (modeRaw !== 'gate' && modeRaw !== 'report' && modeRaw !== 'sweep') {
+    throw new Error(`Input "mode" must be "gate", "report" or "sweep", got "${modeRaw}".`)
   }
 
   const quietMinutes = parseMinutes('quiet_minutes', input('quiet_minutes'), 10)
@@ -88,5 +90,6 @@ export function parseConfig(input: InputReader): Config {
     statusContext: input('status_context').trim() || 'turngate',
     prNumber,
     results: results === '' ? undefined : results,
+    workflow: input('workflow').trim() || 'ci.yml',
   }
 }

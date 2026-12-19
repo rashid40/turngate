@@ -2,7 +2,7 @@ import * as core from '@actions/core'
 import * as github from '@actions/github'
 import { parseConfig } from './config.js'
 import { createApi } from './octokit.js'
-import { runGate, runReport, type EventContext } from './run.js'
+import { runGate, runReport, runSweep, type EventContext } from './run.js'
 
 async function main(): Promise<void> {
   try {
@@ -12,14 +12,24 @@ async function main(): Promise<void> {
     const api = createApi(github.getOctokit(token), ctx.repo.owner, ctx.repo.repo)
 
     const payloadPr = ctx.payload.pull_request as { number?: number } | undefined
+    // Runs started by the sweep pass the PR number as a workflow_dispatch input.
+    const inputs = ctx.payload.inputs as Record<string, unknown> | undefined
+    const dispatchedPr = Number(inputs?.pr)
     const eventContext: EventContext = {
       eventName: ctx.eventName,
       action: typeof ctx.payload.action === 'string' ? ctx.payload.action : undefined,
-      prNumber: payloadPr?.number,
+      prNumber: payloadPr?.number ?? (Number.isInteger(dispatchedPr) && dispatchedPr > 0 ? dispatchedPr : undefined),
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`,
     }
     const log = { info: core.info, warning: core.warning }
+
+    if (config.mode === 'sweep') {
+      const result = await runSweep(api, config, log)
+      core.setOutput('started', result.started.join(','))
+      core.info(`Checked ${result.checked} PRs, started CI for ${result.started.length}.`)
+      return
+    }
 
     if (config.mode === 'report') {
       await runReport(api, eventContext, config, log)

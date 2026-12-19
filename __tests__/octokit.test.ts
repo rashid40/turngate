@@ -9,6 +9,10 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
       listReviewComments: vi.fn(),
       listCommits: vi.fn(),
       requestReviewers: vi.fn(async () => ({})),
+      list: vi.fn(),
+    },
+    actions: {
+      createWorkflowDispatch: vi.fn(async () => ({})),
     },
     repos: {
       getCommit: vi.fn(async () => ({ data: data.commit })),
@@ -21,6 +25,7 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
     if (method === rest.pulls.listReviews) return data.reviews
     if (method === rest.pulls.listReviewComments) return data.comments
     if (method === rest.pulls.listCommits) return data.commits
+    if (method === rest.pulls.list) return data.pulls
     throw new Error('unexpected paginate')
   })
   const octokit = { rest, paginate }
@@ -70,16 +75,18 @@ describe('createApi', () => {
     expect(d).toBeInstanceOf(Date)
   })
 
-  it('getStatusState returns the newest matching context', async () => {
+  it('getStatus returns the newest matching context', async () => {
     const { api } = fakeOctokit({
       statuses: [
         { context: 'other', state: 'failure' },
-        { context: 'turngate', state: 'success' },
-        { context: 'turngate', state: 'pending' },
+        { context: 'turngate', state: 'success', description: 'Full CI passed.' },
+        { context: 'turngate', state: 'pending', description: null },
       ],
     })
-    expect(await api.getStatusState('s', 'turngate')).toBe('success')
-    expect(await api.getStatusState('s', 'missing')).toBeUndefined()
+    expect(await api.getStatus('s', 'turngate')).toEqual({ state: 'success', description: 'Full CI passed.' })
+    expect(await api.getStatus('s', 'missing')).toBeUndefined()
+    const { api: api2 } = fakeOctokit({ statuses: [{ context: 'turngate', state: 'pending', description: null }] })
+    expect(await api2.getStatus('s', 'turngate')).toEqual({ state: 'pending', description: '' })
   })
 
   it('compareFiles includes renamed paths and gives up on huge diffs', async () => {
@@ -110,5 +117,32 @@ describe('createApi', () => {
     const { api, rest } = fakeOctokit()
     await api.requestReviewers(4, ['a'])
     expect(rest.pulls.requestReviewers).toHaveBeenCalledWith({ owner: 'o', repo: 'r', pull_number: 4, reviewers: ['a'] })
+  })
+
+  it('listOpenPulls marks fork PRs', async () => {
+    const { api } = fakeOctokit({
+      pulls: [
+        { number: 1, draft: false, head: { sha: 'a', ref: 'x', repo: { full_name: 'o/r' } } },
+        { number: 2, draft: undefined, head: { sha: 'b', ref: 'y', repo: { full_name: 'fork/r' } } },
+        { number: 3, draft: true, head: { sha: 'c', ref: 'z', repo: null } },
+      ],
+    })
+    expect(await api.listOpenPulls()).toEqual([
+      { number: 1, draft: false, headSha: 'a', headRef: 'x', fromFork: false },
+      { number: 2, draft: false, headSha: 'b', headRef: 'y', fromFork: true },
+      { number: 3, draft: true, headSha: 'c', headRef: 'z', fromFork: true },
+    ])
+  })
+
+  it('dispatchWorkflow', async () => {
+    const { api, rest } = fakeOctokit()
+    await api.dispatchWorkflow('ci.yml', 'main', { pr: '3' })
+    expect(rest.actions.createWorkflowDispatch).toHaveBeenCalledWith({
+      owner: 'o',
+      repo: 'r',
+      workflow_id: 'ci.yml',
+      ref: 'main',
+      inputs: { pr: '3' },
+    })
   })
 })

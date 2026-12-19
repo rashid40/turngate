@@ -68,6 +68,7 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
         draft: data.draft ?? false,
         headSha: data.head.sha,
         labels: data.labels.map((l) => l.name),
+        fromFork: data.head.repo?.full_name !== `${owner}/${repo}`,
         requestedBots: (data.requested_reviewers ?? []).filter((u) => u.type === 'Bot').map((u) => u.login),
       }
     },
@@ -171,6 +172,10 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
 
     async removeLabel(n, label) {
       await octokit.rest.issues.removeLabel({ ...base, issue_number: n, name: label })
+    },
+
+    async reactToComment(commentId, content) {
+      await octokit.rest.reactions.createForIssueComment({ ...base, comment_id: commentId, content })
     },
 
     async requestCopilotReview(n) {

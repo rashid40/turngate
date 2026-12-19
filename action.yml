@@ -31,6 +31,8 @@ outputs:
     description: '"true" when the review round is over and full CI should run.'
   reason:
     description: One line saying why.
+  sha:
+    description: Commit to check out. Same as github.sha, except for /turngate run comments, where it is the PR head.
   open_comments:
     description: JSON list of AI comments still open (author, path, line, url, summary).
 

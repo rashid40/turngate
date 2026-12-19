@@ -24667,6 +24667,11 @@ function getOctokit(token, options, ...additionalPlugins) {
 // src/config.ts
 var STATUS_CONTEXT = "turngate";
 var RUN_LABEL = "turngate:run";
+var RUN_COMMAND = "/turngate run";
+function isRunCommand(body) {
+  const first = body.trim().split("\n")[0]?.trim().toLowerCase() ?? "";
+  return first === RUN_COMMAND || first.startsWith(`${RUN_COMMAND} `);
+}
 function splitList(value) {
   return value.split(/[,\n]/).map((s) => s.trim()).filter((s) => s.length > 0);
 }
@@ -24721,6 +24726,7 @@ function createApi(octokit, owner, repo) {
         draft: data.draft ?? false,
         headSha: data.head.sha,
         labels: data.labels.map((l) => l.name),
+        fromFork: data.head.repo?.full_name !== `${owner}/${repo}`,
         requestedBots: (data.requested_reviewers ?? []).filter((u) => u.type === "Bot").map((u) => u.login)
       };
     },
@@ -24812,6 +24818,9 @@ function createApi(octokit, owner, repo) {
     async removeLabel(n, label) {
       await octokit.rest.issues.removeLabel({ ...base, issue_number: n, name: label });
     },
+    async reactToComment(commentId, content) {
+      await octokit.rest.reactions.createForIssueComment({ ...base, comment_id: commentId, content });
+    },
     async requestCopilotReview(n) {
       await octokit.request("POST /repos/{owner}/{repo}/pulls/{pull_number}/copilot-code-review", { ...base, pull_number: n });
     }
@@ -24841,12 +24850,12 @@ function waitingComment(decision, headSha) {
   if (decision.open.length > 0) {
     lines.push(
       "1. Fix a comment and push. A comment counts as fixed once the code under it changes.",
-      `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, add the label \`${RUN_LABEL}\`.`
+      `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment \`${RUN_COMMAND}\`.`
     );
   } else {
     lines.push("1. Nothing. Full CI starts by itself once the review arrives.", "2. If the reviewer does not review new pushes by itself, re-request its review.");
   }
-  lines.push(`3. Need full CI now anyway? Add the label \`${RUN_LABEL}\`.`, "");
+  lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`, "");
   lines.push("Full CI runs by itself once every AI reviewer has reviewed the latest commit and no AI comments are open.");
   return lines.join("\n");
 }
@@ -24862,7 +24871,7 @@ function finalComment(headSha, state) {
   const next = {
     success: "Ready to merge as far as CI is concerned.",
     failure: "Fix the failure and push. Full CI runs again once the review round is over.",
-    cancelled: `Push again or add the label \`${RUN_LABEL}\` to run it again.`
+    cancelled: `Push again or comment \`${RUN_COMMAND}\` to run it again.`
   }[state];
   return [COMMENT_MARKER, title, "", `On \`${shortSha(headSha)}\`. ${next}`].join("\n");
 }
@@ -24939,6 +24948,9 @@ function result(run, state, reason, extra = {}) {
 function decide(facts, config) {
   if (!facts.isPullRequest) {
     return result(true, "pending", `Not a pull request: ${RUNNING_PHRASE}.`);
+  }
+  if (facts.commandBy !== void 0) {
+    return result(true, "pending", `${RUN_COMMAND} by @${facts.commandBy}: ${RUNNING_PHRASE}.`);
   }
   if (facts.labels.includes(RUN_LABEL)) {
     return result(true, "pending", `Label "${RUN_LABEL}" added: ${RUNNING_PHRASE}.`);
@@ -25051,13 +25063,14 @@ function summarizeJobStatus(status) {
     case "failure":
       return { final: "failure", state: "failure", description: "Full CI failed." };
     case "cancelled":
-      return { final: "cancelled", state: "pending", description: "Full CI was cancelled. Push again or add turngate:run." };
+      return { final: "cancelled", state: "pending", description: "Full CI was cancelled. Push again or comment /turngate run." };
     default:
       throw new Error(`Input "job_status" must be the value of \${{ job.status }}, got "${status}".`);
   }
 }
 
 // src/run.ts
+var TRUSTED_ASSOCIATIONS = /* @__PURE__ */ new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 async function attempt(log, what, fn) {
   try {
     await fn();
@@ -25073,8 +25086,8 @@ async function optional(log, what, fn) {
     return [];
   }
 }
-async function gatherFacts(api, prNumber, config, log) {
-  const pull = await api.getPull(prNumber);
+async function gatherFacts(api, prNumber, config, log, pull) {
+  pull ??= await api.getPull(prNumber);
   const [rawReviews, threads, recentBots, checkRuns, changed, current] = await Promise.all([
     api.listReviews(prNumber),
     api.listReviewThreads(prNumber),
@@ -25108,6 +25121,7 @@ async function upsertComment(api, prNumber, body, createIfMissing) {
   return (await api.createComment(prNumber, body)).url;
 }
 async function runGate(api, ctx, config, log) {
+  if (ctx.eventName === "issue_comment") return runCommand(api, ctx, config, log);
   if (ctx.prNumber === void 0) {
     const reason = `Not a pull request: ${RUNNING_PHRASE}.`;
     log.info(reason);
@@ -25116,13 +25130,31 @@ async function runGate(api, ctx, config, log) {
       `post the "${STATUS_CONTEXT}" status`,
       () => api.setStatus(ctx.sha, "pending", STATUS_CONTEXT, reason, ctx.runUrl)
     );
-    return { run: true, reason, open: [] };
+    return { run: true, reason, open: [], sha: ctx.sha };
   }
-  const prNumber = ctx.prNumber;
-  const facts = await gatherFacts(api, prNumber, config, log);
+  return gate(api, ctx, config, log, await gatherFacts(api, ctx.prNumber, config, log), ctx.prNumber, ctx.sha);
+}
+async function runCommand(api, ctx, config, log) {
+  const skip = (reason) => {
+    log.info(reason);
+    return { run: false, reason, open: [], sha: ctx.sha };
+  };
+  if (ctx.prNumber === void 0 || ctx.command === void 0) return skip(`Not a ${RUN_COMMAND} comment on a PR: nothing to do.`);
+  const { command, prNumber } = ctx;
+  const pull = await api.getPull(prNumber);
+  const refused = !TRUSTED_ASSOCIATIONS.has(command.association) ? `@${command.author} needs write access to use ${RUN_COMMAND}.` : pull.fromFork ? `${RUN_COMMAND} does not run fork PRs, because a comment run would test their code with a write token.` : void 0;
+  if (refused) {
+    await attempt(log, "react to the comment", () => api.reactToComment(command.commentId, "confused"));
+    return skip(refused);
+  }
+  await attempt(log, "react to the comment", () => api.reactToComment(command.commentId, "rocket"));
+  const facts = { ...await gatherFacts(api, prNumber, config, log, pull), commandBy: command.author };
+  return gate(api, ctx, config, log, facts, prNumber, facts.headSha);
+}
+async function gate(api, ctx, config, log, facts, prNumber, sha) {
   const decision = decide(facts, config);
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`);
-  if (decision.state === "none") return { run: false, reason: decision.reason, open: [] };
+  if (decision.state === "none") return { run: false, reason: decision.reason, open: [], sha };
   let commentUrl;
   await attempt(log, "update the TurnGate PR comment", async () => {
     const body = decision.run ? runningComment(facts.headSha, decision.reason) : decision.state === "success" ? finalComment(facts.headSha, "success") : waitingComment(decision, facts.headSha);
@@ -25142,7 +25174,7 @@ async function runGate(api, ctx, config, log) {
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, "request a Copilot review", () => api.requestCopilotReview(prNumber));
   }
-  return { run: decision.run, reason: decision.reason, open: decision.open };
+  return { run: decision.run, reason: decision.reason, open: decision.open, sha };
 }
 async function runReport(api, ctx, config, log, gateRan) {
   if (!gateRan) {
@@ -25175,9 +25207,13 @@ async function main() {
     const ctx = context2;
     const api = createApi(getOctokit(token), ctx.repo.owner, ctx.repo.repo);
     const pr = ctx.payload.pull_request;
+    const issue2 = ctx.payload.issue;
+    const comment = ctx.payload.comment;
+    const command = ctx.eventName === "issue_comment" && comment && isRunCommand(comment.body ?? "") ? { commentId: comment.id, author: comment.user?.login ?? "unknown", association: comment.author_association ?? "NONE" } : void 0;
     const eventContext = {
       eventName: ctx.eventName,
-      prNumber: pr?.number,
+      prNumber: pr?.number ?? (issue2?.pull_request ? issue2.number : void 0),
+      command,
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`
     };
@@ -25191,6 +25227,7 @@ async function main() {
     setOutput("run", result2.run ? "true" : "false");
     setOutput("reason", result2.reason);
     setOutput("open_comments", JSON.stringify(result2.open));
+    setOutput("sha", result2.sha);
     await summary.addHeading("TurnGate", 3).addRaw(result2.reason).write();
   } catch (err) {
     setFailed(err instanceof Error ? err.message : String(err));

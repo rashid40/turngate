@@ -15,7 +15,7 @@ import {
   type RawThread,
 } from '../src/github.js'
 import { summarizeJobStatus } from '../src/report.js'
-import { runGate, runReport, type EventContext } from '../src/run.js'
+import { runGate, runReport, type EventContext, type RunCommand } from '../src/run.js'
 import { config, HEAD, OLD } from './helpers.js'
 
 interface FakeOptions {
@@ -31,6 +31,7 @@ interface FakeOptions {
   statuses?: Record<string, { state: string; description: string }>
   compare?: string[] | null
   existingComment?: PrComment
+  fromFork?: boolean
   setStatusError?: Error
   commentError?: Error
 }
@@ -42,6 +43,7 @@ function fakeApi(o: FakeOptions = {}) {
       draft: o.draft ?? false,
       headSha: HEAD,
       labels: o.labels ?? [],
+      fromFork: o.fromFork ?? false,
       requestedBots: o.requestedBots ?? [],
     })),
     listReviews: vi.fn(async () => o.reviews ?? []),
@@ -64,6 +66,7 @@ function fakeApi(o: FakeOptions = {}) {
     createComment: vi.fn(async (_n: number, body: string) => ({ id: 9, body, url: 'https://x/new' })),
     updateComment: vi.fn(async () => undefined),
     removeLabel: vi.fn(async () => undefined),
+    reactToComment: vi.fn(async () => undefined),
     requestCopilotReview: vi.fn(async () => undefined),
   } satisfies GitHubApi
   return api
@@ -268,6 +271,51 @@ describe('runGate', () => {
     const r = await runGate(api, ctx(), config(), l)
     expect(r.run).toBe(true)
     expect(l.warning).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('runGate: /turngate run comments', () => {
+  const cmd = (overrides: Partial<RunCommand> = {}): RunCommand => ({ commentId: 11, author: 'rashid', association: 'OWNER', ...overrides })
+  const commentCtx = (overrides: Partial<EventContext> = {}) => ctx({ eventName: 'issue_comment', command: cmd(), ...overrides })
+
+  it('runs full CI on the PR head, even with comments open, and reacts with a rocket', async () => {
+    const api = fakeApi({ threads: [thread()], recentBots: ['coderabbitai'] })
+    const r = await runGate(api, commentCtx(), config(), log())
+    expect(r).toMatchObject({ run: true, sha: HEAD })
+    expect(r.reason).toBe('/turngate run by @rashid: running full CI.')
+    expect(api.reactToComment).toHaveBeenCalledWith(11, 'rocket')
+    expect(api.getPull).toHaveBeenCalledTimes(1)
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'pending', STATUS_CONTEXT, expect.stringContaining('/turngate run'), 'https://run')
+  })
+
+  it('ignores other comments and comments on issues', async () => {
+    const api = fakeApi()
+    expect(await runGate(api, commentCtx({ command: undefined }), config(), log())).toMatchObject({ run: false, sha: 'merge' })
+    expect(await runGate(api, commentCtx({ prNumber: undefined }), config(), log())).toMatchObject({ run: false })
+    expect(api.getPull).not.toHaveBeenCalled()
+    expect(api.setStatus).not.toHaveBeenCalled()
+  })
+
+  it('refuses people without write access', async () => {
+    const api = fakeApi()
+    const r = await runGate(api, commentCtx({ command: cmd({ association: 'CONTRIBUTOR', author: 'eve' }) }), config(), log())
+    expect(r.run).toBe(false)
+    expect(r.reason).toContain('@eve needs write access')
+    expect(api.reactToComment).toHaveBeenCalledWith(11, 'confused')
+    expect(api.setStatus).not.toHaveBeenCalled()
+  })
+
+  it('refuses fork PRs', async () => {
+    const api = fakeApi({ fromFork: true })
+    const r = await runGate(api, commentCtx(), config(), log())
+    expect(r.run).toBe(false)
+    expect(r.reason).toContain('fork')
+  })
+
+  it('accepts members and collaborators', async () => {
+    for (const association of ['MEMBER', 'COLLABORATOR']) {
+      expect((await runGate(fakeApi(), commentCtx({ command: cmd({ association }) }), config(), log())).run).toBe(true)
+    }
   })
 })
 

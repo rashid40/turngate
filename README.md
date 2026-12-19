@@ -10,19 +10,7 @@ AI reviewers and coding agents work in a loop: the bot comments, the agent pushe
 
 **TurnGate holds your expensive jobs until the review round is over, then runs them once.** Cheap checks like lint still run on every push.
 
-```mermaid
-flowchart LR
-    A([Push or AI review]) --> B{Is the review<br/>round over?}
-    B -- "No: AI still reviewing,<br/>or fixes still coming" --> C["⏳ Expensive jobs wait<br/>(lint still runs)"]
-    C -. next push or review .-> A
-    B -- Yes --> D["✅ Full CI runs once"]
-    D --> E(["turngate ✅<br/>ready to merge"])
-
-    classDef go fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef hold fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    class D,E go
-    class C hold
-```
+<p align="center"><img src="https://raw.githubusercontent.com/rashid40/turngate/main/.github/assets/how-it-works.png" alt="How TurnGate works: a push or AI review reaches TurnGate. If the review round is not over, expensive jobs wait and only lint runs. When it is over, full CI runs once and the turngate status turns green." width="760"></p>
 
 ### What it saves
 
@@ -85,7 +73,7 @@ jobs:
 
   turngate-report:
     needs: [gate, test]                          # list every job here
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:
@@ -96,6 +84,37 @@ jobs:
 ```
 
 Then in **Settings → Rules**, make the **`turngate`** status a required check. It stays pending until a full run passes on the latest code, so nothing untested can be merged.
+
+### What the gate itself costs
+
+In GitHub Actions every **job** runs on its own machine, and each job is billed for at least 1 minute. So on a push where TurnGate says "wait":
+
+| Job | Billed |
+|---|---|
+| `gate` | ~1 min |
+| expensive jobs (`test`, …) | 0, they never start |
+| `turngate-report` | 0, it only runs after a full run |
+
+**Tip: make the gate free.** If you already have a cheap job that runs on every push (like lint), put the TurnGate step inside it instead of in its own job. Then no extra machine is used at all:
+
+```yaml
+jobs:
+  lint:                                          # cheap job + gate in one
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    outputs:
+      run: ${{ steps.turngate.outputs.run }}
+    steps:
+      - id: turngate
+        uses: rashid40/turngate@v1
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run lint
+
+  test:
+    needs: lint
+    if: needs.lint.outputs.run == 'true'
+    # ...
+```
 
 ---
 
@@ -145,26 +164,7 @@ TurnGate never checks out or runs your PR's code and never puts PR text into she
 
 The gate is a tiny job (about 10 seconds). It never sleeps, because a waiting job still uses minutes: it looks at the PR, decides, and exits. Skipped jobs use **zero** minutes.
 
-```mermaid
-flowchart TD
-    S([Push, review, label or<br/>ready-for-review on a PR]) --> D1{Draft?}
-    D1 -- yes --> W1["⏳ Hold<br/>status: pending"]
-    D1 -- no --> D2{Same code<br/>already passed?}
-    D2 -- yes --> P["⏭️ Skip<br/>status: success"]
-    D2 -- no --> D3{Review round<br/>over?}
-    D3 -- no --> W2["⏳ Hold<br/>status: pending"]
-    D3 -- yes --> R["✅ Run full CI"]
-    R --> F{All jobs<br/>passed?}
-    F -- yes --> OK(["status: success<br/>merge allowed"])
-    F -- no --> KO(["status: failure"])
-
-    classDef go fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef hold fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    classDef bad fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class R,P,OK go
-    class W1,W2 hold
-    class KO bad
-```
+<p align="center"><img src="https://raw.githubusercontent.com/rashid40/turngate/main/.github/assets/how-it-decides.png" alt="Decision flow: drafts are held, code that already passed is skipped with success, otherwise if the review round is over full CI runs and the report sets success or failure, else the PR is held." width="460"></p>
 
 **When is the review round over?** When any of these is true:
 
@@ -198,6 +198,43 @@ These always run full CI right away:
 ---
 
 ## Examples
+
+### Single-job CI (everything on one machine)
+
+Many small projects run all of CI in **one job**. TurnGate works there too: put it as the first step and add `if:` to the expensive steps. Waiting pushes then cost about 1 minute (the machine starts, TurnGate says "wait", the rest is skipped), and only one machine is ever used.
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    steps:
+      - id: turngate
+        uses: rashid40/turngate@v1
+
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm run lint                              # every push
+
+      - if: steps.turngate.outputs.run == 'true'       # once per round
+        run: npm test
+      - if: steps.turngate.outputs.run == 'true'
+        run: npm run build
+
+      - if: always() && steps.turngate.outputs.run == 'true'
+        uses: rashid40/turngate@v1
+        with:
+          mode: report
+          results: '{"gate":{"result":"success","outputs":{"run":"true"}},"ci":{"result":"${{ job.status }}"}}'
+```
 
 ### Node.js
 
@@ -262,7 +299,7 @@ jobs:
 
   turngate-report:
     needs: [gate, lint, test, build]
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:
@@ -350,7 +387,7 @@ jobs:
 
   turngate-report:
     needs: [gate, compile, quality]
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:

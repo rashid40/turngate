@@ -199,6 +199,43 @@ These always run full CI right away:
 
 ## Examples
 
+### Single-job CI (everything on one machine)
+
+Many small projects run all of CI in **one job**. TurnGate works there too: put it as the first step and add `if:` to the expensive steps. Waiting pushes then cost about 1 minute (the machine starts, TurnGate says "wait", the rest is skipped), and only one machine is ever used.
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    steps:
+      - id: turngate
+        uses: rashid40/turngate@v1
+
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm run lint                              # every push
+
+      - if: steps.turngate.outputs.run == 'true'       # once per round
+        run: npm test
+      - if: steps.turngate.outputs.run == 'true'
+        run: npm run build
+
+      - if: always() && steps.turngate.outputs.run == 'true'
+        uses: rashid40/turngate@v1
+        with:
+          mode: report
+          results: '{"gate":{"result":"success","outputs":{"run":"true"}},"ci":{"result":"${{ job.status }}"}}'
+```
+
 ### Node.js
 
 Lint on every push. Tests and build once per round.

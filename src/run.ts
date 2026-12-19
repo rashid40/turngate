@@ -124,3 +124,53 @@ export async function runReport(api: GitHubApi, ctx: EventContext, config: Confi
   log.info(`${outcome.state}: ${outcome.description}`)
   await safeSetStatus(api, log, sha, outcome.state, config.statusContext, outcome.description, ctx.runUrl)
 }
+
+/** Gate reasons for a started run all contain this phrase. */
+const RUNNING_PHRASE = 'running full CI'
+
+/** Most PRs one sweep looks at, to keep each scheduled run short. */
+export const MAX_PRS_PER_SWEEP = 30
+
+export interface SweepResult {
+  started: number[]
+  checked: number
+}
+
+/**
+ * Scheduled mode. For each open PR that TurnGate is holding (status pending,
+ * not already running), re-checks the rules and, if the round has settled,
+ * starts the CI workflow for that PR with workflow_dispatch.
+ */
+export async function runSweep(api: GitHubApi, config: Config, log: Logger, now = new Date()): Promise<SweepResult> {
+  const pulls = (await api.listOpenPulls()).filter((p) => !p.draft && !p.fromFork).slice(0, MAX_PRS_PER_SWEEP)
+  const started: number[] = []
+
+  for (const pull of pulls) {
+    const status = await api.getStatus(pull.headSha, config.statusContext)
+    if (!status) {
+      log.info(`PR #${pull.number}: no ${config.statusContext} status yet, skipping.`)
+      continue
+    }
+    if (status.state !== 'pending' || status.description.includes(RUNNING_PHRASE)) {
+      log.info(`PR #${pull.number}: ${status.state}, ${status.description} Nothing to do.`)
+      continue
+    }
+
+    const facts = await gatherFacts(api, { eventName: 'schedule', sha: pull.headSha }, pull.number, config, now)
+    const decision = decide(facts, config)
+    if (!decision.run) {
+      log.info(`PR #${pull.number}: ${decision.reason}`)
+      continue
+    }
+
+    try {
+      await api.dispatchWorkflow(config.workflow, pull.headRef, { pr: String(pull.number) })
+      started.push(pull.number)
+      log.info(`PR #${pull.number}: ${decision.reason} Started ${config.workflow}.`)
+    } catch (err) {
+      log.warning(`PR #${pull.number}: could not start ${config.workflow}: ${(err as Error).message}`)
+    }
+  }
+
+  return { started, checked: pulls.length }
+}

@@ -15,6 +15,7 @@ describe('parseConfig', () => {
       statusContext: 'turngate',
       prNumber: undefined,
       results: undefined,
+      workflow: 'ci.yml',
     })
   })
 
@@ -30,6 +31,7 @@ describe('parseConfig', () => {
         status_context: 'ci/turngate',
         pr_number: '42',
         results: '{}',
+        workflow: 'build.yml',
       }),
     )
     expect(c).toEqual({
@@ -42,7 +44,12 @@ describe('parseConfig', () => {
       statusContext: 'ci/turngate',
       prNumber: 42,
       results: '{}',
+      workflow: 'build.yml',
     })
+  })
+
+  it('accepts sweep mode', () => {
+    expect(parseConfig(reader({ mode: 'sweep' })).mode).toBe('sweep')
   })
 
   it.each([

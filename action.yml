@@ -7,7 +7,7 @@ branding:
 
 inputs:
   mode:
-    description: '"gate" (default) decides whether full CI runs. "report" posts the final status after your jobs finish.'
+    description: '"gate" (default) decides whether full CI runs. "report" posts the final status after your jobs finish. "sweep" (optional, on a schedule) starts CI for PRs whose round has settled.'
     required: false
     default: gate
   quiet_minutes:
@@ -45,6 +45,10 @@ inputs:
     description: Report mode only. Pass toJSON(needs) wrapped in an expression, as shown in the README.
     required: false
     default: ""
+  workflow:
+    description: 'Sweep mode only: the workflow file to start for settled PRs. It needs a workflow_dispatch trigger with a "pr" input.'
+    required: false
+    default: ci.yml
   token:
     description: Token used to read the PR and post the status.
     required: false
@@ -55,6 +59,8 @@ outputs:
     description: '"true" when the round is settled and full CI should run.'
   reason:
     description: Short human-readable reason for the decision.
+  started:
+    description: 'Sweep mode only: comma-separated PR numbers that CI was started for.'
 
 runs:
   using: node24

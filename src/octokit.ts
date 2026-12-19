@@ -51,10 +51,11 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
       return date ? new Date(date) : new Date()
     },
 
-    async getStatusState(sha, context) {
+    async getStatus(sha, context) {
       const { data } = await octokit.rest.repos.listCommitStatusesForRef({ ...base, ref: sha, per_page: 100 })
       // Newest first: the first match is the current state.
-      return data.find((s) => s.context === context)?.state
+      const match = data.find((s) => s.context === context)
+      return match ? { state: match.state, description: match.description ?? '' } : undefined
     },
 
     async compareFiles(baseSha, headSha) {
@@ -82,6 +83,21 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
 
     async requestReviewers(n, reviewers) {
       await octokit.rest.pulls.requestReviewers({ ...base, pull_number: n, reviewers })
+    },
+
+    async listOpenPulls() {
+      const pulls = await octokit.paginate(octokit.rest.pulls.list, { ...base, state: 'open', per_page: 100 })
+      return pulls.map((p) => ({
+        number: p.number,
+        draft: p.draft ?? false,
+        headSha: p.head.sha,
+        headRef: p.head.ref,
+        fromFork: p.head.repo?.full_name !== `${owner}/${repo}`,
+      }))
+    },
+
+    async dispatchWorkflow(workflow, ref, inputs) {
+      await octokit.rest.actions.createWorkflowDispatch({ ...base, workflow_id: workflow, ref, inputs })
     },
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { changedSinceLastPass, MAX_COMMITS_TO_SCAN, toReviews, type GitHubApi, type RawReview } from '../src/github.js'
-import { runGate, runReport, type EventContext } from '../src/run.js'
+import { changedSinceLastPass, MAX_COMMITS_TO_SCAN, toReviews, type GitHubApi, type OpenPull, type RawReview } from '../src/github.js'
+import { MAX_PRS_PER_SWEEP, runGate, runReport, runSweep, type EventContext } from '../src/run.js'
 import { config, HEAD, minutesAgo, NOW, OLD } from './helpers.js'
 
 interface FakeOptions {
@@ -14,6 +14,9 @@ interface FakeOptions {
   compare?: string[] | null
   setStatusError?: Error
   requestReviewersError?: Error
+  descriptions?: Record<string, string>
+  openPulls?: OpenPull[]
+  dispatchError?: Error
 }
 
 function fakeApi(o: FakeOptions = {}) {
@@ -23,7 +26,14 @@ function fakeApi(o: FakeOptions = {}) {
     listReviewCommentReviewIds: vi.fn(async () => o.commentReviewIds ?? []),
     listPullCommitShas: vi.fn(async () => o.commits ?? [OLD, HEAD]),
     getCommitDate: vi.fn(async () => o.lastPushAt ?? minutesAgo(1)),
-    getStatusState: vi.fn(async (sha: string) => o.statuses?.[sha]),
+    getStatus: vi.fn(async (sha: string) => {
+      const st = o.statuses?.[sha]
+      return st === undefined ? undefined : { state: st, description: o.descriptions?.[sha] ?? '' }
+    }),
+    listOpenPulls: vi.fn(async () => o.openPulls ?? []),
+    dispatchWorkflow: vi.fn(async () => {
+      if (o.dispatchError) throw o.dispatchError
+    }),
     compareFiles: vi.fn(async () => (o.compare === undefined ? ['src/app.ts'] : o.compare)),
     setStatus: vi.fn(async () => {
       if (o.setStatusError) throw o.setStatusError
@@ -88,8 +98,8 @@ describe('changedSinceLastPass', () => {
     const commits = Array.from({ length: 50 }, (_, i) => `c${i}`)
     const api = fakeApi({ commits })
     await changedSinceLastPass(api, 7, HEAD, 'turngate')
-    expect(api.getStatusState).toHaveBeenCalledTimes(MAX_COMMITS_TO_SCAN + 1)
-    expect(api.getStatusState.mock.calls[0]?.[0]).toBe(HEAD)
+    expect(api.getStatus).toHaveBeenCalledTimes(MAX_COMMITS_TO_SCAN + 1)
+    expect(api.getStatus.mock.calls[0]?.[0]).toBe(HEAD)
   })
 })
 
@@ -197,5 +207,60 @@ describe('runReport', () => {
 
   it('requires the results input', async () => {
     await expect(runReport(fakeApi(), prCtx, config({ mode: 'report' }), log())).rejects.toThrow(/results/)
+  })
+})
+
+describe('runSweep', () => {
+  const pull = (o: Partial<OpenPull> = {}): OpenPull => ({
+    number: 7,
+    draft: false,
+    headSha: HEAD,
+    headRef: 'feature',
+    fromFork: false,
+    ...o,
+  })
+  const waiting = { statuses: { [HEAD]: 'pending' }, descriptions: { [HEAD]: 'Waiting for 10 min with no pushes.' } }
+
+  it('starts CI for a held PR whose round has settled', async () => {
+    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(15) })
+    const result = await runSweep(api, config({ mode: 'sweep', workflow: 'ci.yml' }), log(), NOW)
+    expect(result).toEqual({ started: [7], checked: 1 })
+    expect(api.dispatchWorkflow).toHaveBeenCalledWith('ci.yml', 'feature', { pr: '7' })
+  })
+
+  it('leaves a PR alone while its round is still going', async () => {
+    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(2) })
+    expect((await runSweep(api, config({ mode: 'sweep' }), log(), NOW)).started).toEqual([])
+    expect(api.dispatchWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('skips drafts, forks, PRs with no status, finished PRs and PRs already running', async () => {
+    const api = fakeApi({
+      statuses: { s3: 'success', s4: 'pending' },
+      descriptions: { s4: 'No pushes for 12 min: running full CI.' },
+      openPulls: [
+        pull({ number: 1, draft: true }),
+        pull({ number: 2, fromFork: true }),
+        pull({ number: 3, headSha: 's3' }),
+        pull({ number: 4, headSha: 's4' }),
+        pull({ number: 5, headSha: 's5' }),
+      ],
+      lastPushAt: minutesAgo(30),
+    })
+    const result = await runSweep(api, config({ mode: 'sweep' }), log(), NOW)
+    expect(result).toEqual({ started: [], checked: 3 })
+    expect(api.getPull).not.toHaveBeenCalled()
+  })
+
+  it('checks a bounded number of PRs per run', async () => {
+    const api = fakeApi({ openPulls: Array.from({ length: 50 }, (_, i) => pull({ number: i + 1, headSha: `s${i}` })) })
+    expect((await runSweep(api, config({ mode: 'sweep' }), log(), NOW)).checked).toBe(MAX_PRS_PER_SWEEP)
+  })
+
+  it('warns and carries on if a dispatch fails', async () => {
+    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(15), dispatchError: new Error('no workflow_dispatch trigger') })
+    const l = log()
+    expect((await runSweep(api, config({ mode: 'sweep' }), l, NOW)).started).toEqual([])
+    expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('no workflow_dispatch trigger'))
   })
 })

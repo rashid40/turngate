@@ -13,12 +13,28 @@ export interface GitHubApi {
   /** PR commit SHAs, oldest first. */
   listPullCommitShas(n: number): Promise<string[]>
   getCommitDate(sha: string): Promise<Date>
-  /** Latest state of our status context on a commit, or undefined. */
-  getStatusState(sha: string, context: string): Promise<string | undefined>
+  /** Latest state and description of our status context on a commit, or undefined. */
+  getStatus(sha: string, context: string): Promise<StatusInfo | undefined>
   /** Files changed between two commits, or null if the list is incomplete. */
   compareFiles(base: string, head: string): Promise<string[] | null>
   setStatus(sha: string, state: 'pending' | 'success' | 'failure', context: string, description: string, targetUrl?: string): Promise<void>
   requestReviewers(n: number, reviewers: string[]): Promise<void>
+  listOpenPulls(): Promise<OpenPull[]>
+  dispatchWorkflow(workflow: string, ref: string, inputs: Record<string, string>): Promise<void>
+}
+
+export interface StatusInfo {
+  state: string
+  description: string
+}
+
+export interface OpenPull {
+  number: number
+  draft: boolean
+  headSha: string
+  headRef: string
+  /** True when the PR comes from a fork; the sweep can't start CI on those. */
+  fromFork: boolean
 }
 
 export interface PullInfo {
@@ -71,8 +87,8 @@ export async function changedSinceLastPass(
   if (!recent.includes(headSha)) recent.unshift(headSha)
 
   for (const sha of recent) {
-    const state = await api.getStatusState(sha, context)
-    if (state === 'success') {
+    const status = await api.getStatus(sha, context)
+    if (status?.state === 'success') {
       if (sha === headSha) return []
       return api.compareFiles(sha, headSha)
     }

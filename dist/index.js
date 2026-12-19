@@ -24678,8 +24678,8 @@ function parseBool(name, raw) {
 }
 function parseConfig(input) {
   const modeRaw = input("mode").trim().toLowerCase() || "gate";
-  if (modeRaw !== "gate" && modeRaw !== "report") {
-    throw new Error(`Input "mode" must be "gate" or "report", got "${modeRaw}".`);
+  if (modeRaw !== "gate" && modeRaw !== "report" && modeRaw !== "sweep") {
+    throw new Error(`Input "mode" must be "gate", "report" or "sweep", got "${modeRaw}".`);
   }
   const quietMinutes = parseMinutes("quiet_minutes", input("quiet_minutes"), 10);
   const maxWaitMinutes = parseMinutes("max_wait_minutes", input("max_wait_minutes"), 60);
@@ -24710,7 +24710,8 @@ function parseConfig(input) {
     requestAiRereview: parseBool("request_ai_rereview", input("request_ai_rereview")),
     statusContext: input("status_context").trim() || "turngate",
     prNumber,
-    results: results === "" ? void 0 : results
+    results: results === "" ? void 0 : results,
+    workflow: input("workflow").trim() || "ci.yml"
   };
 }
 
@@ -24756,9 +24757,10 @@ function createApi(octokit, owner, repo) {
       const date = data.commit.committer?.date ?? data.commit.author?.date;
       return date ? new Date(date) : /* @__PURE__ */ new Date();
     },
-    async getStatusState(sha, context3) {
+    async getStatus(sha, context3) {
       const { data } = await octokit.rest.repos.listCommitStatusesForRef({ ...base, ref: sha, per_page: 100 });
-      return data.find((s) => s.context === context3)?.state;
+      const match = data.find((s) => s.context === context3);
+      return match ? { state: match.state, description: match.description ?? "" } : void 0;
     },
     async compareFiles(baseSha, headSha) {
       const { data } = await octokit.rest.repos.compareCommitsWithBasehead({
@@ -24783,6 +24785,19 @@ function createApi(octokit, owner, repo) {
     },
     async requestReviewers(n, reviewers) {
       await octokit.rest.pulls.requestReviewers({ ...base, pull_number: n, reviewers });
+    },
+    async listOpenPulls() {
+      const pulls = await octokit.paginate(octokit.rest.pulls.list, { ...base, state: "open", per_page: 100 });
+      return pulls.map((p) => ({
+        number: p.number,
+        draft: p.draft ?? false,
+        headSha: p.head.sha,
+        headRef: p.head.ref,
+        fromFork: p.head.repo?.full_name !== `${owner}/${repo}`
+      }));
+    },
+    async dispatchWorkflow(workflow, ref, inputs) {
+      await octokit.rest.actions.createWorkflowDispatch({ ...base, workflow_id: workflow, ref, inputs });
     }
   };
 }
@@ -24941,8 +24956,8 @@ async function changedSinceLastPass(api, prNumber, headSha, context3) {
   const recent = shas.slice(-MAX_COMMITS_TO_SCAN).reverse();
   if (!recent.includes(headSha)) recent.unshift(headSha);
   for (const sha of recent) {
-    const state = await api.getStatusState(sha, context3);
-    if (state === "success") {
+    const status = await api.getStatus(sha, context3);
+    if (status?.state === "success") {
       if (sha === headSha) return [];
       return api.compareFiles(sha, headSha);
     }
@@ -25070,6 +25085,37 @@ async function runReport(api, ctx, config, log) {
   log.info(`${outcome.state}: ${outcome.description}`);
   await safeSetStatus(api, log, sha, outcome.state, config.statusContext, outcome.description, ctx.runUrl);
 }
+var RUNNING_PHRASE = "running full CI";
+var MAX_PRS_PER_SWEEP = 30;
+async function runSweep(api, config, log, now = /* @__PURE__ */ new Date()) {
+  const pulls = (await api.listOpenPulls()).filter((p) => !p.draft && !p.fromFork).slice(0, MAX_PRS_PER_SWEEP);
+  const started = [];
+  for (const pull of pulls) {
+    const status = await api.getStatus(pull.headSha, config.statusContext);
+    if (!status) {
+      log.info(`PR #${pull.number}: no ${config.statusContext} status yet, skipping.`);
+      continue;
+    }
+    if (status.state !== "pending" || status.description.includes(RUNNING_PHRASE)) {
+      log.info(`PR #${pull.number}: ${status.state}, ${status.description} Nothing to do.`);
+      continue;
+    }
+    const facts = await gatherFacts(api, { eventName: "schedule", sha: pull.headSha }, pull.number, config, now);
+    const decision = decide(facts, config);
+    if (!decision.run) {
+      log.info(`PR #${pull.number}: ${decision.reason}`);
+      continue;
+    }
+    try {
+      await api.dispatchWorkflow(config.workflow, pull.headRef, { pr: String(pull.number) });
+      started.push(pull.number);
+      log.info(`PR #${pull.number}: ${decision.reason} Started ${config.workflow}.`);
+    } catch (err) {
+      log.warning(`PR #${pull.number}: could not start ${config.workflow}: ${err.message}`);
+    }
+  }
+  return { started, checked: pulls.length };
+}
 
 // src/main.ts
 async function main() {
@@ -25079,14 +25125,22 @@ async function main() {
     const ctx = context2;
     const api = createApi(getOctokit(token), ctx.repo.owner, ctx.repo.repo);
     const payloadPr = ctx.payload.pull_request;
+    const inputs = ctx.payload.inputs;
+    const dispatchedPr = Number(inputs?.pr);
     const eventContext = {
       eventName: ctx.eventName,
       action: typeof ctx.payload.action === "string" ? ctx.payload.action : void 0,
-      prNumber: payloadPr?.number,
+      prNumber: payloadPr?.number ?? (Number.isInteger(dispatchedPr) && dispatchedPr > 0 ? dispatchedPr : void 0),
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`
     };
     const log = { info, warning };
+    if (config.mode === "sweep") {
+      const result2 = await runSweep(api, config, log);
+      setOutput("started", result2.started.join(","));
+      info(`Checked ${result2.checked} PRs, started CI for ${result2.started.length}.`);
+      return;
+    }
     if (config.mode === "report") {
       await runReport(api, eventContext, config, log);
       return;

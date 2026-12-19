@@ -1,0 +1,10 @@
+name: TurnGate CodeQL config
+
+# dist/ is the esbuild bundle of src/ plus third-party packages.
+# src/ is analyzed directly, and third-party packages are covered by
+# Dependabot and dependency review. Scanning the bundle only re-reports
+# library code (for example undici's RFC 6455 WebSocket SHA-1 handshake).
+paths-ignore:
+  - dist
+  - node_modules
+  - coverage

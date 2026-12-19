@@ -1,0 +1,11 @@
+flowchart LR
+    A([Push or AI review]) --> B{Is the review<br/>round over?}
+    B -- "No: AI still reviewing,<br/>or fixes still coming" --> C["⏳ Expensive jobs wait<br/>(lint still runs)"]
+    C -. next push or review .-> A
+    B -- Yes --> D["✅ Full CI runs once"]
+    D --> E(["turngate ✅<br/>ready to merge"])
+
+    classDef go fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef hold fill:#fef9c3,stroke:#ca8a04,color:#713f12
+    class D,E go
+    class C hold

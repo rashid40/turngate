@@ -15,7 +15,8 @@ describe('parseConfig', () => {
       statusContext: 'turngate',
       prNumber: undefined,
       results: undefined,
-      workflow: 'ci.yml',
+      workflow: '',
+      jobStatus: undefined,
     })
   })
 
@@ -32,6 +33,7 @@ describe('parseConfig', () => {
         pr_number: '42',
         results: '{}',
         workflow: 'build.yml',
+        job_status: 'success',
       }),
     )
     expect(c).toEqual({
@@ -45,6 +47,7 @@ describe('parseConfig', () => {
       prNumber: 42,
       results: '{}',
       workflow: 'build.yml',
+      jobStatus: 'success',
     })
   })
 

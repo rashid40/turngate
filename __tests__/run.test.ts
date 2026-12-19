@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
-import { changedSinceLastPass, MAX_COMMITS_TO_SCAN, toReviews, type GitHubApi, type OpenPull, type RawReview } from '../src/github.js'
+import {
+  changedSinceLastPass,
+  collectDoneSignals,
+  inlineCommentAuthorsOnHead,
+  MAX_COMMITS_TO_SCAN,
+  toReviews,
+  type GitHubApi,
+  type OpenPull,
+  type RawCheckRun,
+  type RawIssueComment,
+  type RawReview,
+  type RawReviewComment,
+  type RawStatus,
+} from '../src/github.js'
 import { MAX_PRS_PER_SWEEP, runGate, runReport, runSweep, type EventContext } from '../src/run.js'
 import { config, HEAD, minutesAgo, NOW, OLD } from './helpers.js'
 
@@ -7,7 +20,11 @@ interface FakeOptions {
   draft?: boolean
   labels?: string[]
   reviews?: RawReview[]
-  commentReviewIds?: number[]
+  reviewComments?: RawReviewComment[]
+  issueComments?: RawIssueComment[]
+  checkRuns?: RawCheckRun[]
+  rawStatuses?: RawStatus[]
+  checkRunsError?: Error
   commits?: string[]
   lastPushAt?: Date
   statuses?: Record<string, string>
@@ -21,9 +38,21 @@ interface FakeOptions {
 
 function fakeApi(o: FakeOptions = {}) {
   const api = {
-    getPull: vi.fn(async (n: number) => ({ number: n, draft: o.draft ?? false, headSha: HEAD, labels: o.labels ?? [] })),
+    getPull: vi.fn(async (n: number) => ({
+      number: n,
+      draft: o.draft ?? false,
+      headSha: HEAD,
+      headRef: 'feature',
+      labels: o.labels ?? [],
+    })),
     listReviews: vi.fn(async () => o.reviews ?? []),
-    listReviewCommentReviewIds: vi.fn(async () => o.commentReviewIds ?? []),
+    listReviewComments: vi.fn(async () => o.reviewComments ?? []),
+    listIssueComments: vi.fn(async () => o.issueComments ?? []),
+    listCheckRuns: vi.fn(async () => {
+      if (o.checkRunsError) throw o.checkRunsError
+      return o.checkRuns ?? []
+    }),
+    listStatuses: vi.fn(async () => o.rawStatuses ?? []),
     listPullCommitShas: vi.fn(async () => o.commits ?? [OLD, HEAD]),
     getCommitDate: vi.fn(async () => o.lastPushAt ?? minutesAgo(1)),
     getStatus: vi.fn(async (sha: string) => {
@@ -59,21 +88,72 @@ const rawReview = (o: Partial<RawReview> = {}): RawReview => ({
 })
 
 describe('toReviews', () => {
-  it('normalizes logins, counts comments, and drops pending or dismissed reviews', () => {
-    const reviews = toReviews(
-      [
-        rawReview({ id: 1 }),
-        rawReview({ id: 2, state: 'PENDING' }),
-        rawReview({ id: 3, state: 'DISMISSED' }),
-        rawReview({ id: 4, commitId: null }),
-        rawReview({ id: 5, login: 'alice', userType: 'User', body: ' looks good ', state: 'APPROVED' }),
-      ],
-      [1, 1, 5],
-    )
-    expect(reviews).toEqual([
-      { reviewer: 'coderabbitai', isBot: true, commitId: HEAD, state: 'COMMENTED', commentCount: 2, hasBody: false },
-      { reviewer: 'alice', isBot: false, commitId: HEAD, state: 'APPROVED', commentCount: 1, hasBody: true },
+  it('normalizes logins and drops pending, dismissed and commit-less reviews', () => {
+    const reviews = toReviews([
+      rawReview({ id: 1 }),
+      rawReview({ id: 2, state: 'PENDING' }),
+      rawReview({ id: 3, state: 'DISMISSED' }),
+      rawReview({ id: 4, commitId: null }),
+      rawReview({ id: 5, login: 'alice', userType: 'User', state: 'APPROVED' }),
     ])
+    expect(reviews).toEqual([
+      { reviewer: 'coderabbitai', isBot: true, commitId: HEAD, state: 'COMMENTED' },
+      { reviewer: 'alice', isBot: false, commitId: HEAD, state: 'APPROVED' },
+    ])
+  })
+})
+
+describe('collectDoneSignals', () => {
+  it('collects reviews, finished checks, finished statuses and bot comments after the push', () => {
+    const signals = collectDoneSignals({
+      headSha: HEAD,
+      lastPushAt: minutesAgo(5),
+      ownContext: 'turngate',
+      reviews: toReviews([rawReview(), rawReview({ login: 'old-bot[bot]', commitId: OLD })]),
+      checkRuns: [
+        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' },
+        { name: 'Still going', appSlug: 'slowbot', status: 'in_progress' },
+      ],
+      statuses: [
+        { context: 'SonarCloud Code Analysis', state: 'success' },
+        { context: 'pending-bot', state: 'pending' },
+        { context: 'turngate', state: 'success' },
+      ],
+      issueComments: [
+        { login: 'qodo-merge-pro[bot]', userType: 'Bot', createdAt: minutesAgo(1) },
+        { login: 'stale-bot[bot]', userType: 'Bot', createdAt: minutesAgo(30) },
+        { login: 'alice', userType: 'User', createdAt: minutesAgo(1) },
+      ],
+    })
+    expect(signals).toEqual(['coderabbit', 'coderabbitai', 'qodo-merge-pro', 'sonarcloudcodeanalysis'])
+  })
+
+  it('drops empty names', () => {
+    const signals = collectDoneSignals({
+      headSha: HEAD,
+      lastPushAt: NOW,
+      ownContext: 'turngate',
+      reviews: [],
+      checkRuns: [{ name: 'x-check', appSlug: '', status: 'completed' }],
+      statuses: [],
+      issueComments: [],
+    })
+    expect(signals).toEqual(['x-check'])
+  })
+})
+
+describe('inlineCommentAuthorsOnHead', () => {
+  it('keeps only comments on the head commit', () => {
+    expect(
+      inlineCommentAuthorsOnHead(
+        [
+          { login: 'CodeRabbitAI[bot]', commitId: HEAD },
+          { login: 'coderabbitai[bot]', commitId: OLD },
+          { login: 'x', commitId: null },
+        ],
+        HEAD,
+      ),
+    ).toEqual(['coderabbitai'])
   })
 })
 
@@ -205,8 +285,8 @@ describe('runReport', () => {
     expect(api.setStatus).not.toHaveBeenCalled()
   })
 
-  it('requires the results input', async () => {
-    await expect(runReport(fakeApi(), prCtx, config({ mode: 'report' }), log())).rejects.toThrow(/results/)
+  it('requires results or job_status', async () => {
+    await expect(runReport(fakeApi(), prCtx, config({ mode: 'report' }), log())).rejects.toThrow(/job_status/)
   })
 })
 
@@ -262,5 +342,97 @@ describe('runSweep', () => {
     const l = log()
     expect((await runSweep(api, config({ mode: 'sweep' }), l, NOW)).started).toEqual([])
     expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('no workflow_dispatch trigger'))
+  })
+})
+
+describe('gatherFacts signals', () => {
+  it('uses a finished reviewer check as "done" and runs on a clean round', async () => {
+    const api = fakeApi({
+      reviews: [rawReview({ commitId: OLD })],
+      checkRuns: [{ name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' }],
+    })
+    expect((await runGate(api, prCtx, config(), log(), NOW)).run).toBe(true)
+  })
+
+  it('waits when the reviewer left inline comments on the latest commit', async () => {
+    const api = fakeApi({ reviews: [rawReview()], reviewComments: [{ login: 'coderabbitai[bot]', commitId: HEAD }] })
+    expect((await runGate(api, prCtx, config(), log(), NOW)).run).toBe(false)
+  })
+
+  it('carries on with a warning if check runs cannot be read', async () => {
+    const api = fakeApi({ reviews: [rawReview()], checkRunsError: new Error('Resource not accessible') })
+    const l = log()
+    expect((await runGate(api, prCtx, config(), l, NOW)).run).toBe(true)
+    expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('checks: read'))
+  })
+})
+
+describe('relay events (check_run on the default branch)', () => {
+  const relayCtx: EventContext = { eventName: 'check_run', prNumber: 7, sha: 'main-sha', workflowFile: 'ci.yml' }
+  const settled = {
+    reviews: [rawReview({ commitId: OLD })],
+    checkRuns: [{ name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' }],
+  }
+
+  it('starts the workflow on the PR branch and never runs CI in place', async () => {
+    const api = fakeApi(settled)
+    const result = await runGate(api, relayCtx, config(), log(), NOW)
+    expect(result.run).toBe(false)
+    expect(result.reason).toContain('Started ci.yml for PR #7')
+    expect(api.dispatchWorkflow).toHaveBeenCalledWith('ci.yml', 'feature', { pr: '7' })
+  })
+
+  it('prefers the workflow input over the current workflow', async () => {
+    const api = fakeApi(settled)
+    await runGate(api, relayCtx, config({ workflow: 'build.yml' }), log(), NOW)
+    expect(api.dispatchWorkflow).toHaveBeenCalledWith('build.yml', 'feature', { pr: '7' })
+  })
+
+  it('does not start CI twice', async () => {
+    const api = fakeApi({
+      ...settled,
+      statuses: { [HEAD]: 'pending' },
+      descriptions: { [HEAD]: 'Review round finished with no new comments: running full CI.' },
+    })
+    const result = await runGate(api, relayCtx, config(), log(), NOW)
+    expect(result.reason).toContain('already running')
+    expect(api.dispatchWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('only posts the waiting status when the round is not over', async () => {
+    const api = fakeApi({ reviews: [rawReview({ commitId: OLD })] })
+    const result = await runGate(api, relayCtx, config(), log(), NOW)
+    expect(result.run).toBe(false)
+    expect(api.dispatchWorkflow).not.toHaveBeenCalled()
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'pending', 'turngate', expect.stringContaining('Waiting'), undefined)
+  })
+
+  it('needs a workflow name', async () => {
+    const api = fakeApi(settled)
+    await expect(runGate(api, { ...relayCtx, workflowFile: undefined }, config(), log(), NOW)).rejects.toThrow(/workflow/)
+  })
+})
+
+describe('runReport with job_status', () => {
+  it('posts success for a passing single job', async () => {
+    const api = fakeApi()
+    await runReport(api, prCtx, config({ mode: 'report', job_status: 'success' }), log())
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'success', 'turngate', 'Full CI passed.', 'https://run')
+  })
+
+  it('posts failure for a failing single job', async () => {
+    const api = fakeApi()
+    await runReport(api, prCtx, config({ mode: 'report', job_status: 'failure' }), log())
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'failure', 'turngate', 'Full CI failed.', 'https://run')
+  })
+
+  it('stays quiet when cancelled', async () => {
+    const api = fakeApi()
+    await runReport(api, prCtx, config({ mode: 'report', job_status: 'cancelled' }), log())
+    expect(api.setStatus).not.toHaveBeenCalled()
+  })
+
+  it('rejects anything else', async () => {
+    await expect(runReport(fakeApi(), prCtx, config({ mode: 'report', job_status: 'weird' }), log())).rejects.toThrow(/job_status/)
   })
 })

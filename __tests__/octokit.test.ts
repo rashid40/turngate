@@ -14,17 +14,25 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
     actions: {
       createWorkflowDispatch: vi.fn(async () => ({})),
     },
+    issues: {
+      listComments: vi.fn(),
+    },
+    checks: {
+      listForRef: vi.fn(async () => ({ data: data.checks })),
+    },
     repos: {
       getCommit: vi.fn(async () => ({ data: data.commit })),
       listCommitStatusesForRef: vi.fn(async () => ({ data: data.statuses })),
       compareCommitsWithBasehead: vi.fn(async () => ({ data: data.compare })),
       createCommitStatus: vi.fn(async () => ({})),
+      getCombinedStatusForRef: vi.fn(async () => ({ data: data.combined })),
     },
   }
   const paginate = vi.fn(async (method: unknown) => {
     if (method === rest.pulls.listReviews) return data.reviews
     if (method === rest.pulls.listReviewComments) return data.comments
     if (method === rest.pulls.listCommits) return data.commits
+    if (method === rest.issues.listComments) return data.issueComments
     if (method === rest.pulls.list) return data.pulls
     throw new Error('unexpected paginate')
   })
@@ -36,8 +44,10 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
 
 describe('createApi', () => {
   it('getPull maps fields and defaults draft to false', async () => {
-    const { api, rest } = fakeOctokit({ pull: { number: 3, draft: undefined, head: { sha: 's' }, labels: [{ name: 'x' }] } })
-    expect(await api.getPull(3)).toEqual({ number: 3, draft: false, headSha: 's', labels: ['x'] })
+    const { api, rest } = fakeOctokit({
+      pull: { number: 3, draft: undefined, head: { sha: 's', ref: 'feat' }, labels: [{ name: 'x' }] },
+    })
+    expect(await api.getPull(3)).toEqual({ number: 3, draft: false, headSha: 's', headRef: 'feat', labels: ['x'] })
     expect(rest.pulls.get).toHaveBeenCalledWith({ owner: 'o', repo: 'r', pull_number: 3 })
   })
 
@@ -54,9 +64,45 @@ describe('createApi', () => {
     ])
   })
 
-  it('listReviewCommentReviewIds skips comments without a review', async () => {
-    const { api } = fakeOctokit({ comments: [{ pull_request_review_id: 5 }, { pull_request_review_id: null }] })
-    expect(await api.listReviewCommentReviewIds(1)).toEqual([5])
+  it('listReviewComments maps author and commit', async () => {
+    const { api } = fakeOctokit({ comments: [{ user: { login: 'bot[bot]' }, commit_id: 'c' }, { user: null }] })
+    expect(await api.listReviewComments(1)).toEqual([
+      { login: 'bot[bot]', commitId: 'c' },
+      { login: '', commitId: null },
+    ])
+  })
+
+  it('listIssueComments maps author, type and time', async () => {
+    const { api } = fakeOctokit({
+      issueComments: [
+        { user: { login: 'qodo[bot]', type: 'Bot' }, created_at: '2026-01-01T00:00:00Z' },
+        { user: null, created_at: '2026-01-02T00:00:00Z' },
+      ],
+    })
+    expect(await api.listIssueComments(1)).toEqual([
+      { login: 'qodo[bot]', userType: 'Bot', createdAt: new Date('2026-01-01T00:00:00Z') },
+      { login: '', userType: 'User', createdAt: new Date('2026-01-02T00:00:00Z') },
+    ])
+  })
+
+  it('listCheckRuns maps name, app and status', async () => {
+    const { api } = fakeOctokit({
+      checks: {
+        check_runs: [
+          { name: 'CodeRabbit', app: { slug: 'coderabbitai' }, status: 'completed' },
+          { name: 'x', app: null, status: 'queued' },
+        ],
+      },
+    })
+    expect(await api.listCheckRuns('s')).toEqual([
+      { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' },
+      { name: 'x', appSlug: '', status: 'queued' },
+    ])
+  })
+
+  it('listStatuses maps context and state', async () => {
+    const { api } = fakeOctokit({ combined: { statuses: [{ context: 'Sonar', state: 'success' }] } })
+    expect(await api.listStatuses('s')).toEqual([{ context: 'Sonar', state: 'success' }])
   })
 
   it('listPullCommitShas', async () => {

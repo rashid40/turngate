@@ -1,7 +1,13 @@
 import type { Config } from './config.js'
 import { decide, expectedReviewers, type Decision, type Facts } from './decide.js'
-import { changedSinceLastPass, toReviews, type GitHubApi } from './github.js'
-import { summarizeResults } from './report.js'
+import {
+  changedSinceLastPass,
+  collectDoneSignals,
+  inlineCommentAuthorsOnHead,
+  toReviews,
+  type GitHubApi,
+} from './github.js'
+import { summarizeJobStatus, summarizeResults } from './report.js'
 
 export interface EventContext {
   eventName: string
@@ -11,7 +17,16 @@ export interface EventContext {
   /** Commit the run is for when there is no PR (e.g. push). */
   sha: string
   runUrl?: string
+  /** File name of the running workflow, e.g. "ci.yml". */
+  workflowFile?: string
 }
+
+/**
+ * Events that run on the default branch rather than on the PR's code, such as
+ * a reviewer's check finishing. For these, TurnGate never runs CI in place:
+ * it starts the workflow on the PR branch instead.
+ */
+export const RELAY_EVENTS = new Set(['check_run', 'check_suite', 'status'])
 
 export interface Logger {
   info(message: string): void
@@ -38,14 +53,34 @@ async function safeSetStatus(
   }
 }
 
-export async function gatherFacts(api: GitHubApi, ctx: EventContext, prNumber: number, config: Config, now: Date): Promise<Facts> {
+async function optional<T>(log: Logger, what: string, fn: () => Promise<T[]>): Promise<T[]> {
+  try {
+    return await fn()
+  } catch (err) {
+    log.warning(`Could not read ${what} (${(err as Error).message}); continuing without it.`)
+    return []
+  }
+}
+
+export async function gatherFacts(
+  api: GitHubApi,
+  ctx: EventContext,
+  prNumber: number,
+  config: Config,
+  now: Date,
+  log: Logger,
+): Promise<Facts> {
   const pull = await api.getPull(prNumber)
-  const [rawReviews, commentIds, lastPushAt, changed] = await Promise.all([
+  const [rawReviews, reviewComments, lastPushAt, changed, checkRuns, statuses, issueComments] = await Promise.all([
     api.listReviews(prNumber),
-    api.listReviewCommentReviewIds(prNumber),
+    api.listReviewComments(prNumber),
     api.getCommitDate(pull.headSha),
     changedSinceLastPass(api, prNumber, pull.headSha, config.statusContext),
+    optional(log, 'check runs (add "checks: read")', () => api.listCheckRuns(pull.headSha)),
+    optional(log, 'commit statuses', () => api.listStatuses(pull.headSha)),
+    optional(log, 'PR comments', () => api.listIssueComments(prNumber)),
   ])
+  const reviews = toReviews(rawReviews)
   return {
     event: ctx.eventName,
     action: ctx.action,
@@ -54,7 +89,17 @@ export async function gatherFacts(api: GitHubApi, ctx: EventContext, prNumber: n
     headSha: pull.headSha,
     lastPushAt,
     now,
-    reviews: toReviews(rawReviews, commentIds),
+    reviews,
+    doneSignals: collectDoneSignals({
+      headSha: pull.headSha,
+      lastPushAt,
+      ownContext: config.statusContext,
+      reviews,
+      checkRuns,
+      statuses,
+      issueComments,
+    }),
+    inlineCommentsOnHead: inlineCommentAuthorsOnHead(reviewComments, pull.headSha),
     labels: pull.labels,
     changedSinceLastPass: changed,
   }
@@ -74,6 +119,8 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
         lastPushAt: now,
         now,
         reviews: [],
+        doneSignals: [],
+        inlineCommentsOnHead: [],
         labels: [],
         changedSinceLastPass: null,
       },
@@ -84,9 +131,13 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
     return { run: decision.run, reason: decision.reason }
   }
 
-  const facts = await gatherFacts(api, ctx, prNumber, config, now)
+  const facts = await gatherFacts(api, ctx, prNumber, config, now, log)
   const decision = decide(facts, config)
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`)
+
+  if (RELAY_EVENTS.has(ctx.eventName)) {
+    return relay(api, ctx, config, log, prNumber, facts.headSha, decision)
+  }
 
   await safeSetStatus(api, log, facts.headSha, decision.state, config.statusContext, decision.reason, ctx.runUrl)
 
@@ -110,10 +161,10 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
 }
 
 export async function runReport(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<void> {
-  if (!config.results) {
-    throw new Error('Report mode needs the "results" input: results: ${{ toJSON(needs) }}')
+  if (!config.results && !config.jobStatus) {
+    throw new Error('Report mode needs "job_status: ${{ job.status }}" (single job) or "results: ${{ toJSON(needs) }}" (separate jobs).')
   }
-  const outcome = summarizeResults(config.results)
+  const outcome = config.jobStatus ? summarizeJobStatus(config.jobStatus) : summarizeResults(config.results as string)
   if (!outcome.post) {
     log.info(outcome.reason)
     return
@@ -126,7 +177,7 @@ export async function runReport(api: GitHubApi, ctx: EventContext, config: Confi
 }
 
 /** Gate reasons for a started run all contain this phrase. */
-const RUNNING_PHRASE = 'running full CI'
+export const RUNNING_PHRASE = 'running full CI'
 
 /** Most PRs one sweep looks at, to keep each scheduled run short. */
 export const MAX_PRS_PER_SWEEP = 30
@@ -144,6 +195,7 @@ export interface SweepResult {
 export async function runSweep(api: GitHubApi, config: Config, log: Logger, now = new Date()): Promise<SweepResult> {
   const pulls = (await api.listOpenPulls()).filter((p) => !p.draft && !p.fromFork).slice(0, MAX_PRS_PER_SWEEP)
   const started: number[] = []
+  const sweepWorkflow = config.workflow || 'ci.yml'
 
   for (const pull of pulls) {
     const status = await api.getStatus(pull.headSha, config.statusContext)
@@ -156,7 +208,7 @@ export async function runSweep(api: GitHubApi, config: Config, log: Logger, now 
       continue
     }
 
-    const facts = await gatherFacts(api, { eventName: 'schedule', sha: pull.headSha }, pull.number, config, now)
+    const facts = await gatherFacts(api, { eventName: 'schedule', sha: pull.headSha }, pull.number, config, now, log)
     const decision = decide(facts, config)
     if (!decision.run) {
       log.info(`PR #${pull.number}: ${decision.reason}`)
@@ -164,13 +216,47 @@ export async function runSweep(api: GitHubApi, config: Config, log: Logger, now 
     }
 
     try {
-      await api.dispatchWorkflow(config.workflow, pull.headRef, { pr: String(pull.number) })
+      await api.dispatchWorkflow(sweepWorkflow, pull.headRef, { pr: String(pull.number) })
       started.push(pull.number)
-      log.info(`PR #${pull.number}: ${decision.reason} Started ${config.workflow}.`)
+      log.info(`PR #${pull.number}: ${decision.reason} Started ${sweepWorkflow}.`)
     } catch (err) {
-      log.warning(`PR #${pull.number}: could not start ${config.workflow}: ${(err as Error).message}`)
+      log.warning(`PR #${pull.number}: could not start ${sweepWorkflow}: ${(err as Error).message}`)
     }
   }
 
   return { started, checked: pulls.length }
+}
+
+async function relay(
+  api: GitHubApi,
+  ctx: EventContext,
+  config: Config,
+  log: Logger,
+  prNumber: number,
+  headSha: string,
+  decision: Decision,
+): Promise<GateResult> {
+  if (!decision.run) {
+    await safeSetStatus(api, log, headSha, decision.state, config.statusContext, decision.reason, ctx.runUrl)
+    return { run: false, reason: decision.reason }
+  }
+
+  const current = await api.getStatus(headSha, config.statusContext)
+  if (current?.state === 'pending' && current.description.includes(RUNNING_PHRASE)) {
+    const reason = `Full CI is already running for PR #${prNumber}.`
+    log.info(reason)
+    return { run: false, reason }
+  }
+
+  const workflow = config.workflow || ctx.workflowFile
+  if (!workflow) {
+    throw new Error('Could not tell which workflow to start. Set the "workflow" input, for example "ci.yml".')
+  }
+  const pull = await api.getPull(prNumber)
+  await api.dispatchWorkflow(workflow, pull.headRef, { pr: String(prNumber) })
+  await safeSetStatus(api, log, headSha, 'pending', config.statusContext, decision.reason, ctx.runUrl)
+  const reason = `${decision.reason} Started ${workflow} for PR #${prNumber}.`
+  log.info(reason)
+  // This run is on the default branch, so it must not run the PR's CI itself.
+  return { run: false, reason }
 }

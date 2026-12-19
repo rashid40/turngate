@@ -15,6 +15,7 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
         number: data.number,
         draft: data.draft ?? false,
         headSha: data.head.sha,
+        headRef: data.head.ref,
         labels: data.labels.map((l) => l.name),
       }
     },
@@ -31,13 +32,32 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
       }))
     },
 
-    async listReviewCommentReviewIds(n) {
+    async listReviewComments(n) {
       const comments = await octokit.paginate(octokit.rest.pulls.listReviewComments, {
         ...base,
         pull_number: n,
         per_page: 100,
       })
-      return comments.flatMap((c) => (c.pull_request_review_id ? [c.pull_request_review_id] : []))
+      return comments.map((c) => ({ login: c.user?.login ?? '', commitId: c.commit_id ?? null }))
+    },
+
+    async listIssueComments(n) {
+      const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 })
+      return comments.map((c) => ({
+        login: c.user?.login ?? '',
+        userType: c.user?.type ?? 'User',
+        createdAt: new Date(c.created_at),
+      }))
+    },
+
+    async listCheckRuns(sha) {
+      const { data } = await octokit.rest.checks.listForRef({ ...base, ref: sha, per_page: 100 })
+      return data.check_runs.map((c) => ({ name: c.name, appSlug: c.app?.slug ?? '', status: c.status }))
+    },
+
+    async listStatuses(sha) {
+      const { data } = await octokit.rest.repos.getCombinedStatusForRef({ ...base, ref: sha, per_page: 100 })
+      return data.statuses.map((st) => ({ context: st.context, state: st.state }))
     },
 
     async listPullCommitShas(n) {

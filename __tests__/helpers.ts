@@ -28,13 +28,14 @@ export function review(overrides: Partial<Review> = {}): Review {
     isBot: true,
     commitId: HEAD,
     state: 'COMMENTED',
-    commentCount: 0,
-    hasBody: false,
     ...overrides,
   }
 }
 
+/** Builds facts; unless given, doneSignals come from the reviews on the head commit. */
 export function facts(overrides: Partial<Facts> = {}): Facts {
+  const reviews = overrides.reviews ?? []
+  const headSha = overrides.headSha ?? HEAD
   return {
     event: 'pull_request',
     action: 'synchronize',
@@ -44,6 +45,8 @@ export function facts(overrides: Partial<Facts> = {}): Facts {
     lastPushAt: minutesAgo(1),
     now: NOW,
     reviews: [],
+    doneSignals: reviews.filter((r) => r.commitId === headSha).map((r) => r.reviewer),
+    inlineCommentsOnHead: [],
     labels: [],
     changedSinceLastPass: null,
     ...overrides,

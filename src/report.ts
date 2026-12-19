@@ -48,3 +48,17 @@ export function summarizeResults(json: string, gateJob = 'gate'): ReportOutcome 
   }
   return { post: true, state: 'success', description: 'Full CI passed.' }
 }
+
+/** Single-job setup: the report step passes `${{ job.status }}`. */
+export function summarizeJobStatus(status: string): ReportOutcome {
+  switch (status.trim().toLowerCase()) {
+    case 'success':
+      return { post: true, state: 'success', description: 'Full CI passed.' }
+    case 'failure':
+      return { post: true, state: 'failure', description: 'Full CI failed.' }
+    case 'cancelled':
+      return { post: false, reason: 'The job was cancelled: a newer run will report.' }
+    default:
+      throw new Error(`Input "job_status" must be the value of \${{ job.status }}, got "${status}".`)
+  }
+}

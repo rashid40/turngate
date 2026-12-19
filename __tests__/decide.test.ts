@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decide, expectedReviewers, RUN_LABEL } from '../src/decide.js'
+import { decide, expectedReviewers, RUN_LABEL, sameReviewer } from '../src/decide.js'
 import { config, facts, minutesAgo, OLD, review } from './helpers.js'
 
 describe('decide: explicit triggers', () => {
@@ -93,49 +93,56 @@ describe('decide: AI review rounds', () => {
     expect(d).toMatchObject({ run: false, reason: 'Waiting for coderabbitai to review the latest commit.' })
   })
 
-  it('runs when the round ends with a clean review', () => {
-    const d = decide(facts({ reviews: [review({ commitId: OLD, commentCount: 3 }), review()] }), config())
+  it('runs when the reviewer finished the latest commit with no new inline comments', () => {
+    const d = decide(facts({ reviews: [review({ commitId: OLD }), review()] }), config())
     expect(d).toMatchObject({ run: true, reason: expect.stringContaining('no new comments') })
   })
 
-  it('counts an approval with a summary body as clean', () => {
-    const d = decide(facts({ reviews: [review({ state: 'APPROVED', hasBody: true })] }), config())
+  it('counts a finished check as "done", even without a new review (CodeRabbit)', () => {
+    const d = decide(facts({ reviews: [review({ commitId: OLD })], doneSignals: ['coderabbit'] }), config())
     expect(d.run).toBe(true)
   })
 
-  it('waits for fixes when the review on the latest commit has comments', () => {
-    const d = decide(facts({ reviews: [review({ commentCount: 2 })] }), config())
+  it('waits for fixes when the reviewer left inline comments on the latest commit', () => {
+    const d = decide(facts({ reviews: [review()], inlineCommentsOnHead: ['coderabbitai'] }), config())
     expect(d).toMatchObject({ run: false, reason: expect.stringContaining('Waiting for fixes') })
   })
 
-  it('treats a summary-only comment review as not clean', () => {
-    const d = decide(facts({ reviews: [review({ hasBody: true })] }), config())
-    expect(d.run).toBe(false)
+  it('ignores inline comments from people, not the AI reviewers', () => {
+    const d = decide(facts({ reviews: [review()], inlineCommentsOnHead: ['alice'] }), config())
+    expect(d.run).toBe(true)
   })
 
-  it('treats changes requested as not clean', () => {
+  it('treats changes requested on the latest commit as not clean', () => {
     const d = decide(facts({ reviews: [review({ state: 'CHANGES_REQUESTED' })] }), config())
     expect(d.run).toBe(false)
   })
 
+  it('ignores changes requested on older commits', () => {
+    const d = decide(facts({ reviews: [review({ commitId: OLD, state: 'CHANGES_REQUESTED' }), review()] }), config())
+    expect(d.run).toBe(true)
+  })
+
   it('runs when reviewers are done and the PR has been quiet, even with comments', () => {
-    const d = decide(facts({ reviews: [review({ commentCount: 2 })], lastPushAt: minutesAgo(12) }), config())
+    const d = decide(
+      facts({ reviews: [review()], inlineCommentsOnHead: ['coderabbitai'], lastPushAt: minutesAgo(12) }),
+      config(),
+    )
     expect(d).toMatchObject({ run: true, reason: expect.stringContaining('Reviewers done') })
   })
 
   it('waits for every configured reviewer', () => {
-    const d = decide(
-      facts({ reviews: [review()] }),
-      config({ ai_reviewers: 'coderabbitai, copilot-pull-request-reviewer' }),
-    )
+    const d = decide(facts({ reviews: [review()] }), config({ ai_reviewers: 'coderabbitai, copilot-pull-request-reviewer' }))
     expect(d).toMatchObject({ run: false, reason: expect.stringContaining('copilot-pull-request-reviewer') })
   })
 
   it('matches Copilot by either login', () => {
-    const d = decide(
-      facts({ reviews: [review({ reviewer: 'copilot' })] }),
-      config({ ai_reviewers: 'copilot-pull-request-reviewer' }),
-    )
+    const d = decide(facts({ reviews: [review({ reviewer: 'copilot' })] }), config({ ai_reviewers: 'copilot-pull-request-reviewer' }))
+    expect(d.run).toBe(true)
+  })
+
+  it('accepts a configured reviewer that only comments (Qodo)', () => {
+    const d = decide(facts({ doneSignals: ['qodo-merge-pro'] }), config({ ai_reviewers: 'qodo-merge-pro' }))
     expect(d.run).toBe(true)
   })
 
@@ -150,6 +157,20 @@ describe('decide: AI review rounds', () => {
   it('max wait overrides a stuck reviewer', () => {
     const d = decide(facts({ reviews: [review({ commitId: OLD })], lastPushAt: minutesAgo(60) }), config())
     expect(d).toMatchObject({ run: true, reason: expect.stringContaining('max wait') })
+  })
+})
+
+describe('sameReviewer', () => {
+  it.each([
+    ['coderabbitai', 'coderabbit', true],
+    ['CodeRabbitAI[bot]', 'coderabbitai', true],
+    ['copilot', 'copilot-pull-request-reviewer', true],
+    ['copilot-pull-request-reviewer', 'copilot', true],
+    ['qodo-merge-pro', 'qodo-merge-pro[bot]', true],
+    ['abc', 'abcdef', false],
+    ['coderabbitai', 'sonarcloud', false],
+  ])('%s ~ %s -> %s', (a, b, expected) => {
+    expect(sameReviewer(a, b)).toBe(expected)
   })
 })
 

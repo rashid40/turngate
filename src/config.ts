@@ -12,8 +12,10 @@ export interface Config {
   prNumber?: number
   /** JSON of `needs` from the workflow, used in report mode. */
   results?: string
-  /** Workflow file the sweep starts for settled PRs, e.g. "ci.yml". */
+  /** Workflow file to start for settled PRs, e.g. "ci.yml". Empty = sweep uses ci.yml, relay uses the current workflow. */
   workflow: string
+  /** `${{ job.status }}` for report mode in a single-job setup. */
+  jobStatus?: string
 }
 
 export type InputReader = (name: string) => string
@@ -90,6 +92,7 @@ export function parseConfig(input: InputReader): Config {
     statusContext: input('status_context').trim() || 'turngate',
     prNumber,
     results: results === '' ? undefined : results,
-    workflow: input('workflow').trim() || 'ci.yml',
+    workflow: input('workflow').trim(),
+    jobStatus: input('job_status').trim() || undefined,
   }
 }

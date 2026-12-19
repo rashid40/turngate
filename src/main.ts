@@ -11,7 +11,12 @@ async function main(): Promise<void> {
     const ctx = github.context
     const api = createApi(github.getOctokit(token), ctx.repo.owner, ctx.repo.repo)
 
-    const payloadPr = ctx.payload.pull_request as { number?: number } | undefined
+    const payloadPr = (ctx.payload.pull_request ??
+      // check_run / check_suite events list the PRs the commit belongs to.
+      (ctx.payload.check_run as { pull_requests?: { number: number }[] } | undefined)?.pull_requests?.[0] ??
+      (ctx.payload.check_suite as { pull_requests?: { number: number }[] } | undefined)?.pull_requests?.[0]) as
+      | { number?: number }
+      | undefined
     // Runs started by the sweep pass the PR number as a workflow_dispatch input.
     const inputs = ctx.payload.inputs as Record<string, unknown> | undefined
     const dispatchedPr = Number(inputs?.pr)
@@ -21,6 +26,8 @@ async function main(): Promise<void> {
       prNumber: payloadPr?.number ?? (Number.isInteger(dispatchedPr) && dispatchedPr > 0 ? dispatchedPr : undefined),
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`,
+      // "owner/repo/.github/workflows/ci.yml@refs/heads/main" -> "ci.yml"
+      workflowFile: process.env.GITHUB_WORKFLOW_REF?.split('@')[0]?.split('/').pop(),
     }
     const log = { info: core.info, warning: core.warning }
 

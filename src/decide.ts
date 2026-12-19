@@ -8,10 +8,6 @@ export interface Review {
   /** Commit the review was made on. */
   commitId: string
   state: string
-  /** Inline comments attached to this review. */
-  commentCount: number
-  /** True if the review has a non-empty summary body. */
-  hasBody: boolean
 }
 
 export interface Facts {
@@ -27,6 +23,14 @@ export interface Facts {
   lastPushAt: Date
   now: Date
   reviews: Review[]
+  /**
+   * Who has signalled "done" on the head commit, normalized: reviewers that
+   * reviewed it, apps or contexts whose check or status on it finished, and
+   * bots that commented after it was pushed.
+   */
+  doneSignals: string[]
+  /** Authors (normalized) of inline review comments on the head commit. */
+  inlineCommentsOnHead: string[]
   labels: string[]
   /**
    * Files changed since the most recent commit on this PR that passed full CI.
@@ -54,9 +58,22 @@ const ALIASES: Record<string, string[]> = {
   copilot: ['copilot-pull-request-reviewer'],
 }
 
-function sameReviewer(configured: string, actual: string): boolean {
-  if (configured === actual) return true
-  return (ALIASES[configured] ?? []).includes(actual)
+/** Lowercase, strip "[bot]", drop spaces: "CodeRabbit" -> "coderabbit". */
+export function normalizeSignal(name: string): string {
+  return normalizeLogin(name).replace(/\s+/g, '')
+}
+
+/**
+ * Loose match between a configured reviewer and a signal, so that
+ * "coderabbitai" matches the "CodeRabbit" check and "copilot" matches
+ * "copilot-pull-request-reviewer".
+ */
+export function sameReviewer(configured: string, actual: string): boolean {
+  const a = normalizeSignal(configured)
+  const b = normalizeSignal(actual)
+  if (a === b) return true
+  if ((ALIASES[a] ?? []).includes(b)) return true
+  return Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))
 }
 
 function minutes(ms: number): string {
@@ -129,8 +146,7 @@ export function decide(facts: Facts, config: Config): Decision {
   // 7. Round logic.
   const expected = expectedReviewers(config, facts.reviews)
   if (expected.length > 0) {
-    const onHead = facts.reviews.filter((r) => r.commitId === facts.headSha)
-    const missing = expected.filter((e) => !onHead.some((r) => sameReviewer(e, r.reviewer)))
+    const missing = expected.filter((e) => !facts.doneSignals.some((d) => sameReviewer(e, d)))
     if (missing.length > 0) {
       return {
         run: false,
@@ -139,11 +155,14 @@ export function decide(facts: Facts, config: Config): Decision {
       }
     }
 
-    const expectedOnHead = onHead.filter((r) => expected.some((e) => sameReviewer(e, r.reviewer)))
-    const clean = expectedOnHead.every(
-      (r) => r.commentCount === 0 && r.state !== 'CHANGES_REQUESTED' && (r.state === 'APPROVED' || !r.hasBody),
+    // Clean = the reviewers added no inline comments on the latest commit and
+    // did not request changes. Summary text ("No actionable comments") is ignored.
+    const newComments = facts.inlineCommentsOnHead.filter((c) => expected.some((e) => sameReviewer(e, c)))
+    const changesRequested = facts.reviews.some(
+      (r) =>
+        r.commitId === facts.headSha && r.state === 'CHANGES_REQUESTED' && expected.some((e) => sameReviewer(e, r.reviewer)),
     )
-    if (clean) {
+    if (newComments.length === 0 && !changesRequested) {
       return {
         run: true,
         state: 'pending',

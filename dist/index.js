@@ -24997,7 +24997,7 @@ function collectDoneSignals(headSha, reviews, checkRuns) {
   return [...out].sort();
 }
 function summarize(body, max = 100) {
-  const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<details>[\s\S]*?<\/details>/g, "").replace(/<[^>]+>/g, "");
+  const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<details>[\s\S]*?<\/details>/g, "").replace(/<[^>]+>/g, "").replace(/[<>]/g, "");
   const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
 }

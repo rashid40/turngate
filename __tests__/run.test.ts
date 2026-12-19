@@ -128,6 +128,7 @@ describe('github helpers', () => {
   it('summarize strips markup and shortens', () => {
     expect(summarize('<!-- x -->\n<details>hide</details>\n## **Use const**')).toBe('Use const')
     expect(summarize('')).toBe('')
+    expect(summarize('<scr<script>ipt>alert(1)')).toBe('iptalert(1)')
     expect(summarize('a'.repeat(150))).toHaveLength(100)
   })
 

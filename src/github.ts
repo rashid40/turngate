@@ -106,6 +106,8 @@ export function summarize(body: string, max = 100): string {
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<details>[\s\S]*?<\/details>/g, '')
     .replace(/<[^>]+>/g, '')
+    // Drop any leftover angle brackets so no HTML survives into our comment.
+    .replace(/[<>]/g, '')
   const line =
     text
       .split('\n')

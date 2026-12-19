@@ -1,66 +1,38 @@
 name: TurnGate
-description: CI gate for AI review rounds. Runs your full pipeline once per review round, not on every push.
+description: Runs your full CI once per AI review round, not on every push.
 author: rashid40
 branding:
   icon: pause-circle
   color: blue
 
 inputs:
-  mode:
-    description: '"gate" (default) decides whether full CI runs. "report" posts the final status after your jobs finish. "sweep" (optional, on a schedule) starts CI for PRs whose round has settled.'
-    required: false
-    default: gate
-  quiet_minutes:
-    description: Minutes with no new pushes before a round counts as settled.
-    required: false
-    default: "10"
-  max_wait_minutes:
-    description: Safety limit. Full CI runs after this many quiet minutes even if an AI reviewer never finishes.
-    required: false
-    default: "60"
   ai_reviewers:
     description: >-
-      Comma-separated reviewer logins to wait for, for example
-      "coderabbitai, copilot-pull-request-reviewer". "auto" waits for any bot
-      account that has reviewed the PR.
+      Optional. AI reviewers to wait for, comma separated, for example
+      "coderabbitai, copilot". Default "auto" detects them from this PR,
+      pending review requests and the last 10 merged PRs. "none" never waits.
     required: false
     default: auto
   ignore_paths:
-    description: Comma or newline separated globs. Changes only in these files never trigger a full run.
+    description: Comma or newline separated globs. Changes only to these files never trigger full CI.
     required: false
     default: "**/*.md, docs/**"
-  request_ai_rereview:
-    description: When a round settles, request one Copilot re-review. Needs pull-requests write permission.
-    required: false
-    default: "false"
-  status_context:
-    description: Name of the commit status TurnGate posts. Make this the required check in branch protection.
-    required: false
-    default: turngate
-  pr_number:
-    description: PR number, for runs started by workflow_dispatch.
+  job_status:
+    description: Report step only. Pass job.status in an expression, as shown in the README.
     required: false
     default: ""
-  results:
-    description: Report mode only. Pass toJSON(needs) wrapped in an expression, as shown in the README.
-    required: false
-    default: ""
-  workflow:
-    description: 'Sweep mode only: the workflow file to start for settled PRs. It needs a workflow_dispatch trigger with a "pr" input.'
-    required: false
-    default: ci.yml
   token:
-    description: Token used to read the PR and post the status.
+    description: Token used to read the PR, post the status and keep the PR comment. The default is fine.
     required: false
     default: ${{ github.token }}
 
 outputs:
   run:
-    description: '"true" when the round is settled and full CI should run.'
+    description: '"true" when the review round is over and full CI should run.'
   reason:
-    description: Short human-readable reason for the decision.
-  started:
-    description: 'Sweep mode only: comma-separated PR numbers that CI was started for.'
+    description: One line saying why.
+  open_comments:
+    description: JSON list of AI comments still open (author, path, line, url, summary).
 
 runs:
   using: node24

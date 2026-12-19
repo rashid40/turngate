@@ -1,266 +1,307 @@
 import { describe, expect, it, vi } from 'vitest'
-import { changedSinceLastPass, MAX_COMMITS_TO_SCAN, toReviews, type GitHubApi, type OpenPull, type RawReview } from '../src/github.js'
-import { MAX_PRS_PER_SWEEP, runGate, runReport, runSweep, type EventContext } from '../src/run.js'
-import { config, HEAD, minutesAgo, NOW, OLD } from './helpers.js'
+import { RUN_LABEL, STATUS_CONTEXT } from '../src/config.js'
+import { COMMENT_MARKER } from '../src/comment.js'
+import {
+  changedSinceLastPass,
+  collectDoneSignals,
+  MAX_COMMITS_TO_SCAN,
+  openComments,
+  summarize,
+  toReviews,
+  type GitHubApi,
+  type PrComment,
+  type RawCheckRun,
+  type RawReview,
+  type RawThread,
+} from '../src/github.js'
+import { summarizeJobStatus } from '../src/report.js'
+import { runGate, runReport, type EventContext } from '../src/run.js'
+import { config, HEAD, OLD } from './helpers.js'
 
 interface FakeOptions {
   draft?: boolean
   labels?: string[]
+  requestedBots?: string[]
   reviews?: RawReview[]
-  commentReviewIds?: number[]
+  threads?: RawThread[]
+  recentBots?: string[]
+  recentError?: Error
+  checkRuns?: RawCheckRun[]
   commits?: string[]
-  lastPushAt?: Date
-  statuses?: Record<string, string>
+  statuses?: Record<string, { state: string; description: string }>
   compare?: string[] | null
+  existingComment?: PrComment
   setStatusError?: Error
-  requestReviewersError?: Error
-  descriptions?: Record<string, string>
-  openPulls?: OpenPull[]
-  dispatchError?: Error
+  commentError?: Error
 }
 
 function fakeApi(o: FakeOptions = {}) {
   const api = {
-    getPull: vi.fn(async (n: number) => ({ number: n, draft: o.draft ?? false, headSha: HEAD, labels: o.labels ?? [] })),
+    getPull: vi.fn(async (n: number) => ({
+      number: n,
+      draft: o.draft ?? false,
+      headSha: HEAD,
+      labels: o.labels ?? [],
+      requestedBots: o.requestedBots ?? [],
+    })),
     listReviews: vi.fn(async () => o.reviews ?? []),
-    listReviewCommentReviewIds: vi.fn(async () => o.commentReviewIds ?? []),
+    listReviewThreads: vi.fn(async () => o.threads ?? []),
+    listRecentReviewerBots: vi.fn(async () => {
+      if (o.recentError) throw o.recentError
+      return o.recentBots ?? []
+    }),
+    listCheckRuns: vi.fn(async () => o.checkRuns ?? []),
     listPullCommitShas: vi.fn(async () => o.commits ?? [OLD, HEAD]),
-    getCommitDate: vi.fn(async () => o.lastPushAt ?? minutesAgo(1)),
-    getStatus: vi.fn(async (sha: string) => {
-      const st = o.statuses?.[sha]
-      return st === undefined ? undefined : { state: st, description: o.descriptions?.[sha] ?? '' }
-    }),
-    listOpenPulls: vi.fn(async () => o.openPulls ?? []),
-    dispatchWorkflow: vi.fn(async () => {
-      if (o.dispatchError) throw o.dispatchError
-    }),
-    compareFiles: vi.fn(async () => (o.compare === undefined ? ['src/app.ts'] : o.compare)),
+    getStatus: vi.fn(async (sha: string) => o.statuses?.[sha]),
+    compareFiles: vi.fn(async () => (o.compare === undefined ? ['src/a.ts'] : o.compare)),
     setStatus: vi.fn(async () => {
       if (o.setStatusError) throw o.setStatusError
     }),
-    requestReviewers: vi.fn(async () => {
-      if (o.requestReviewersError) throw o.requestReviewersError
+    findComment: vi.fn(async () => {
+      if (o.commentError) throw o.commentError
+      return o.existingComment
     }),
+    createComment: vi.fn(async (_n: number, body: string) => ({ id: 9, body, url: 'https://x/new' })),
+    updateComment: vi.fn(async () => undefined),
+    removeLabel: vi.fn(async () => undefined),
+    requestCopilotReview: vi.fn(async () => undefined),
   } satisfies GitHubApi
   return api
 }
 
 const log = () => ({ info: vi.fn(), warning: vi.fn() })
-const prCtx: EventContext = { eventName: 'pull_request', action: 'synchronize', prNumber: 7, sha: 'merge', runUrl: 'https://run' }
-
-const rawReview = (o: Partial<RawReview> = {}): RawReview => ({
-  id: 1,
-  login: 'coderabbitai[bot]',
-  userType: 'Bot',
-  commitId: HEAD,
-  state: 'COMMENTED',
-  body: '',
-  ...o,
+const ctx = (overrides: Partial<EventContext> = {}): EventContext => ({
+  eventName: 'pull_request',
+  prNumber: 7,
+  sha: 'merge',
+  runUrl: 'https://run',
+  ...overrides,
 })
 
-describe('toReviews', () => {
-  it('normalizes logins, counts comments, and drops pending or dismissed reviews', () => {
-    const reviews = toReviews(
-      [
-        rawReview({ id: 1 }),
-        rawReview({ id: 2, state: 'PENDING' }),
-        rawReview({ id: 3, state: 'DISMISSED' }),
-        rawReview({ id: 4, commitId: null }),
-        rawReview({ id: 5, login: 'alice', userType: 'User', body: ' looks good ', state: 'APPROVED' }),
-      ],
-      [1, 1, 5],
-    )
-    expect(reviews).toEqual([
-      { reviewer: 'coderabbitai', isBot: true, commitId: HEAD, state: 'COMMENTED', commentCount: 2, hasBody: false },
-      { reviewer: 'alice', isBot: false, commitId: HEAD, state: 'APPROVED', commentCount: 1, hasBody: true },
+const bot = (login: string, commitId: string | null = HEAD, state = 'COMMENTED'): RawReview => ({
+  login,
+  userType: 'Bot',
+  commitId,
+  state,
+})
+
+const thread = (overrides: Partial<RawThread> = {}): RawThread => ({
+  isResolved: false,
+  isOutdated: false,
+  path: 'src/a.ts',
+  line: 4,
+  author: 'coderabbitai',
+  body: '_⚠️ Potential issue_\n\nHandle null',
+  url: 'https://x/t',
+  ...overrides,
+})
+
+describe('github helpers', () => {
+  it('toReviews drops pending, dismissed and commit-less reviews', () => {
+    const got = toReviews([bot('a[bot]'), bot('b', null), bot('c', HEAD, 'PENDING'), bot('d', HEAD, 'DISMISSED'), { ...bot('Eve'), userType: 'User' }])
+    expect(got).toEqual([
+      { reviewer: 'a', isBot: true, commitId: HEAD, state: 'COMMENTED' },
+      { reviewer: 'eve', isBot: false, commitId: HEAD, state: 'COMMENTED' },
     ])
   })
-})
 
-describe('changedSinceLastPass', () => {
-  it('returns [] when the head already passed', async () => {
-    const api = fakeApi({ statuses: { [HEAD]: 'success' } })
-    expect(await changedSinceLastPass(api, 7, HEAD, 'turngate')).toEqual([])
+  it('collectDoneSignals uses head reviews and finished checks', () => {
+    const got = collectDoneSignals(
+      HEAD,
+      toReviews([bot('copilot-pull-request-reviewer[bot]'), bot('old', OLD)]),
+      [
+        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' },
+        { name: 'Sonar', appSlug: 'sonar', status: 'in_progress' },
+        { name: '', appSlug: '', status: 'completed' },
+      ],
+    )
+    expect(got).toEqual(['coderabbit', 'coderabbitai', 'copilot-pull-request-reviewer'])
   })
 
-  it('compares against the newest passing commit', async () => {
-    const api = fakeApi({ commits: ['a', OLD, 'b', HEAD], statuses: { [OLD]: 'success', a: 'success' } })
-    expect(await changedSinceLastPass(api, 7, HEAD, 'turngate')).toEqual(['src/app.ts'])
-    expect(api.compareFiles).toHaveBeenCalledWith(OLD, HEAD)
+  it('openComments keeps only unresolved, unchanged conversations', () => {
+    const got = openComments([thread(), thread({ isResolved: true }), thread({ isOutdated: true }), thread({ author: 'Copilot[bot]' })])
+    expect(got).toHaveLength(2)
+    expect(got[0]).toEqual({ author: 'coderabbitai', path: 'src/a.ts', line: 4, url: 'https://x/t', summary: 'Handle null' })
+    expect(got[1]?.author).toBe('copilot')
   })
 
-  it('returns null when nothing passed', async () => {
-    const api = fakeApi({ statuses: { [OLD]: 'pending' } })
-    expect(await changedSinceLastPass(api, 7, HEAD, 'turngate')).toBeNull()
+  it('summarize strips markup and shortens', () => {
+    expect(summarize('<!-- x -->\n<details>hide</details>\n## **Use const**')).toBe('Use const')
+    expect(summarize('')).toBe('')
+    expect(summarize('<scr<script>ipt>alert(1)')).toBe('iptalert(1)')
+    expect(summarize('ok <!-- never closed')).toBe('ok')
+    expect(summarize('<details>never closed')).toBe('')
+    expect(summarize('a > b')).toBe('a  b')
+    expect(summarize('a'.repeat(150))).toHaveLength(100)
   })
 
-  it('checks the head even if the commit list does not include it, and scans a bounded number of commits', async () => {
-    const commits = Array.from({ length: 50 }, (_, i) => `c${i}`)
-    const api = fakeApi({ commits })
-    await changedSinceLastPass(api, 7, HEAD, 'turngate')
-    expect(api.getStatus).toHaveBeenCalledTimes(MAX_COMMITS_TO_SCAN + 1)
-    expect(api.getStatus.mock.calls[0]?.[0]).toBe(HEAD)
+  describe('changedSinceLastPass', () => {
+    it('returns [] when the head passed', async () => {
+      const api = fakeApi({ statuses: { [HEAD]: { state: 'success', description: '' } } })
+      expect(await changedSinceLastPass(api, 7, HEAD, STATUS_CONTEXT)).toEqual([])
+    })
+    it('compares with the newest passing commit', async () => {
+      const api = fakeApi({ statuses: { [OLD]: { state: 'success', description: '' } } })
+      expect(await changedSinceLastPass(api, 7, HEAD, STATUS_CONTEXT)).toEqual(['src/a.ts'])
+      expect(api.compareFiles).toHaveBeenCalledWith(OLD, HEAD)
+    })
+    it('returns null when nothing passed, and checks the head even if it is missing from the list', async () => {
+      const api = fakeApi({ commits: [OLD] })
+      expect(await changedSinceLastPass(api, 7, HEAD, STATUS_CONTEXT)).toBeNull()
+      expect(api.getStatus).toHaveBeenCalledWith(HEAD, STATUS_CONTEXT)
+    })
+    it('scans at most MAX_COMMITS_TO_SCAN commits', async () => {
+      const commits = Array.from({ length: 50 }, (_, i) => `c${i}`).concat(HEAD)
+      const api = fakeApi({ commits })
+      await changedSinceLastPass(api, 7, HEAD, STATUS_CONTEXT)
+      expect(api.getStatus).toHaveBeenCalledTimes(MAX_COMMITS_TO_SCAN)
+    })
   })
 })
 
 describe('runGate', () => {
-  it('waits and posts a pending status right after a push', async () => {
+  it('runs for non-PR events and posts pending on the pushed commit', async () => {
     const api = fakeApi()
+    const r = await runGate(api, ctx({ prNumber: undefined, eventName: 'push' }), config(), log())
+    expect(r.run).toBe(true)
+    expect(api.setStatus).toHaveBeenCalledWith('merge', 'pending', STATUS_CONTEXT, expect.stringContaining('Not a pull request'), 'https://run')
+  })
+
+  it('holds with a new comment that lists open items, and links the status to it', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]')], threads: [thread()] })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(false)
+    expect(r.open).toHaveLength(1)
+    expect(api.createComment).toHaveBeenCalledWith(7, expect.stringContaining('src/a.ts:4'))
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'pending', STATUS_CONTEXT, '1 AI comment open. See the TurnGate comment.', 'https://x/new')
+    expect(api.requestCopilotReview).not.toHaveBeenCalled()
+  })
+
+  it('edits the existing comment instead of posting another, and skips unchanged edits', async () => {
+    const existing = { id: 3, body: 'old', url: 'https://x/c' }
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]', OLD)], existingComment: existing })
+    await runGate(api, ctx(), config(), log())
+    expect(api.createComment).not.toHaveBeenCalled()
+    expect(api.updateComment).toHaveBeenCalledWith(3, expect.stringContaining(COMMENT_MARKER))
+
+    const body = (api.updateComment.mock.calls[0] as unknown as [number, string])[1]
+    const same = fakeApi({ reviews: [bot('coderabbitai[bot]', OLD)], existingComment: { ...existing, body } })
+    await runGate(same, ctx(), config(), log())
+    expect(same.updateComment).not.toHaveBeenCalled()
+  })
+
+  it('runs when the round is over, without creating a comment', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]')], threads: [thread({ isOutdated: true }), thread({ isResolved: true })] })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(true)
+    expect(api.createComment).not.toHaveBeenCalled()
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'pending', STATUS_CONTEXT, expect.stringContaining('running full CI'), 'https://run')
+  })
+
+  it('updates an existing comment to "running"', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]')], existingComment: { id: 3, body: 'old', url: 'https://x/c' } })
+    await runGate(api, ctx(), config(), log())
+    expect(api.updateComment).toHaveBeenCalledWith(3, expect.stringContaining('full CI is running'))
+  })
+
+  it('posts success and updates the comment when the code already passed', async () => {
+    const api = fakeApi({
+      statuses: { [HEAD]: { state: 'success', description: 'Full CI passed.' } },
+      existingComment: { id: 3, body: 'old', url: 'https://x/c' },
+    })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(false)
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'success', STATUS_CONTEXT, 'This commit already passed full CI.', 'https://x/c')
+    expect(api.updateComment).toHaveBeenCalledWith(3, expect.stringContaining('passed'))
+  })
+
+  it('does nothing when full CI is already running for this commit', async () => {
+    const api = fakeApi({ statuses: { [HEAD]: { state: 'pending', description: 'Review round finished: running full CI.' } } })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(false)
+    expect(api.setStatus).not.toHaveBeenCalled()
+    expect(api.findComment).not.toHaveBeenCalled()
+  })
+
+  it('runs on the label and removes it', async () => {
+    const api = fakeApi({ labels: [RUN_LABEL], threads: [thread()] })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(true)
+    expect(api.removeLabel).toHaveBeenCalledWith(7, RUN_LABEL)
+  })
+
+  it('asks Copilot to review once nothing is open and Copilot is the one missing', async () => {
+    const api = fakeApi({ reviews: [bot('copilot-pull-request-reviewer[bot]', OLD)], threads: [thread({ isOutdated: true })] })
+    await runGate(api, ctx(), config(), log())
+    expect(api.requestCopilotReview).toHaveBeenCalledWith(7)
+  })
+
+  it('does not ask Copilot when a request is already pending', async () => {
+    const api = fakeApi({ requestedBots: ['Copilot'] })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.reason).toContain('Waiting for copilot')
+    expect(api.requestCopilotReview).not.toHaveBeenCalled()
+  })
+
+  it('uses recent reviewers in auto mode and survives a failure to read them', async () => {
+    const api = fakeApi({ recentBots: ['coderabbitai'] })
+    expect((await runGate(api, ctx(), config(), log())).run).toBe(false)
+
     const l = log()
-    const result = await runGate(api, prCtx, config(), l, NOW)
-    expect(result.run).toBe(false)
-    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'pending', 'turngate', expect.stringContaining('Waiting'), 'https://run')
-    expect(l.info).toHaveBeenCalledWith(expect.stringContaining('PR #7 @ head000'))
+    const broken = fakeApi({ recentError: new Error('boom') })
+    expect((await runGate(broken, ctx(), config(), l)).run).toBe(true)
+    expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('recent PR reviewers'))
+
+    const listed = fakeApi()
+    await runGate(listed, ctx(), config({ ai_reviewers: 'none' }), log())
+    expect(listed.listRecentReviewerBots).not.toHaveBeenCalled()
   })
 
-  it('runs after the quiet period', async () => {
-    const api = fakeApi({ lastPushAt: minutesAgo(15) })
-    expect((await runGate(api, prCtx, config(), log(), NOW)).run).toBe(true)
-  })
-
-  it('posts success and skips when only ignored files changed', async () => {
-    const api = fakeApi({ statuses: { [OLD]: 'success' }, compare: ['README.md'] })
-    const result = await runGate(api, prCtx, config({ ignore_paths: '*.md' }), log(), NOW)
-    expect(result.run).toBe(false)
-    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'success', 'turngate', expect.any(String), 'https://run')
-  })
-
-  it('uses pr_number from config for workflow_dispatch', async () => {
-    const api = fakeApi()
-    const result = await runGate(api, { eventName: 'workflow_dispatch', sha: 'x' }, config({ pr_number: '9' }), log(), NOW)
-    expect(api.getPull).toHaveBeenCalledWith(9)
-    expect(result.run).toBe(true)
-  })
-
-  it('runs for non-PR events and posts on the event sha', async () => {
-    const api = fakeApi()
-    const result = await runGate(api, { eventName: 'push', sha: 'abc' }, config(), log(), NOW)
-    expect(result.run).toBe(true)
-    expect(api.getPull).not.toHaveBeenCalled()
-    expect(api.setStatus).toHaveBeenCalledWith('abc', 'pending', 'turngate', expect.any(String), undefined)
-  })
-
-  it('warns instead of failing when the status cannot be posted (fork PRs)', async () => {
-    const api = fakeApi({ setStatusError: new Error('Resource not accessible by integration') })
+  it('warns instead of failing when it cannot write (fork PRs)', async () => {
     const l = log()
-    await expect(runGate(api, prCtx, config(), l, NOW)).resolves.toMatchObject({ run: false })
-    expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('Resource not accessible'))
-  })
-
-  describe('request_ai_rereview', () => {
-    const settled = { lastPushAt: minutesAgo(15) }
-
-    it('requests one Copilot review when the round settles', async () => {
-      const api = fakeApi(settled)
-      await runGate(api, prCtx, config({ request_ai_rereview: 'true' }), log(), NOW)
-      expect(api.requestReviewers).toHaveBeenCalledWith(7, ['copilot-pull-request-reviewer[bot]'])
+    const api = fakeApi({
+      labels: [RUN_LABEL],
+      setStatusError: new Error('403'),
+      commentError: new Error('403'),
     })
-
-    it('does not request when Copilot already reviewed the head', async () => {
-      const api = fakeApi({ ...settled, reviews: [rawReview({ login: 'Copilot' })] })
-      await runGate(api, prCtx, config({ request_ai_rereview: 'true' }), log(), NOW)
-      expect(api.requestReviewers).not.toHaveBeenCalled()
-    })
-
-    it('does not request when Copilot is not among the configured reviewers', async () => {
-      const api = fakeApi(settled)
-      await runGate(api, prCtx, config({ request_ai_rereview: 'true', ai_reviewers: 'coderabbitai' }), log(), NOW)
-      expect(api.requestReviewers).not.toHaveBeenCalled()
-    })
-
-    it('does not request while still waiting', async () => {
-      const api = fakeApi()
-      await runGate(api, prCtx, config({ request_ai_rereview: 'true' }), log(), NOW)
-      expect(api.requestReviewers).not.toHaveBeenCalled()
-    })
-
-    it('warns if the request fails', async () => {
-      const api = fakeApi({ ...settled, requestReviewersError: new Error('nope') })
-      const l = log()
-      await runGate(api, prCtx, config({ request_ai_rereview: 'true' }), l, NOW)
-      expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('nope'))
-    })
+    api.removeLabel.mockRejectedValueOnce(new Error('403'))
+    const r = await runGate(api, ctx(), config(), l)
+    expect(r.run).toBe(true)
+    expect(l.warning).toHaveBeenCalledTimes(3)
   })
 })
 
 describe('runReport', () => {
-  const results = (run: string, test: string) =>
-    JSON.stringify({ gate: { result: 'success', outputs: { run } }, test: { result: test } })
-
-  it('posts success on the PR head', async () => {
+  it('does nothing when the gate did not start full CI', async () => {
     const api = fakeApi()
-    await runReport(api, prCtx, config({ mode: 'report', results: results('true', 'success') }), log())
-    expect(api.setStatus).toHaveBeenCalledWith(HEAD, 'success', 'turngate', 'Full CI passed.', 'https://run')
-  })
-
-  it('posts on the event sha when there is no PR', async () => {
-    const api = fakeApi()
-    await runReport(api, { eventName: 'push', sha: 'abc' }, config({ mode: 'report', results: results('true', 'failure') }), log())
-    expect(api.setStatus).toHaveBeenCalledWith('abc', 'failure', 'turngate', 'Full CI failed: test.', undefined)
-  })
-
-  it('does nothing when the gate did not run full CI', async () => {
-    const api = fakeApi()
-    await runReport(api, prCtx, config({ mode: 'report', results: results('false', 'skipped') }), log())
+    await runReport(api, ctx(), config({ job_status: 'success' }), log(), false)
     expect(api.setStatus).not.toHaveBeenCalled()
   })
 
-  it('requires the results input', async () => {
-    await expect(runReport(fakeApi(), prCtx, config({ mode: 'report' }), log())).rejects.toThrow(/results/)
-  })
-})
-
-describe('runSweep', () => {
-  const pull = (o: Partial<OpenPull> = {}): OpenPull => ({
-    number: 7,
-    draft: false,
-    headSha: HEAD,
-    headRef: 'feature',
-    fromFork: false,
-    ...o,
-  })
-  const waiting = { statuses: { [HEAD]: 'pending' }, descriptions: { [HEAD]: 'Waiting for 10 min with no pushes.' } }
-
-  it('starts CI for a held PR whose round has settled', async () => {
-    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(15) })
-    const result = await runSweep(api, config({ mode: 'sweep', workflow: 'ci.yml' }), log(), NOW)
-    expect(result).toEqual({ started: [7], checked: 1 })
-    expect(api.dispatchWorkflow).toHaveBeenCalledWith('ci.yml', 'feature', { pr: '7' })
+  it.each([
+    ['success', 'success'],
+    ['failure', 'failure'],
+    ['cancelled', 'pending'],
+  ])('job %s posts %s on the PR head and updates the comment', async (job, state) => {
+    const api = fakeApi({ existingComment: { id: 3, body: 'x', url: 'https://x/c' } })
+    await runReport(api, ctx(), config({ job_status: job }), log(), true)
+    expect(api.setStatus).toHaveBeenCalledWith(HEAD, state, STATUS_CONTEXT, expect.any(String), 'https://x/c')
+    expect(api.updateComment).toHaveBeenCalled()
+    expect(api.createComment).not.toHaveBeenCalled()
   })
 
-  it('leaves a PR alone while its round is still going', async () => {
-    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(2) })
-    expect((await runSweep(api, config({ mode: 'sweep' }), log(), NOW)).started).toEqual([])
-    expect(api.dispatchWorkflow).not.toHaveBeenCalled()
+  it('posts on the pushed commit outside PRs', async () => {
+    const api = fakeApi()
+    await runReport(api, ctx({ prNumber: undefined }), config({ job_status: 'success' }), log(), true)
+    expect(api.setStatus).toHaveBeenCalledWith('merge', 'success', STATUS_CONTEXT, 'Full CI passed.', 'https://run')
+    expect(api.findComment).not.toHaveBeenCalled()
   })
 
-  it('skips drafts, forks, PRs with no status, finished PRs and PRs already running', async () => {
-    const api = fakeApi({
-      statuses: { s3: 'success', s4: 'pending' },
-      descriptions: { s4: 'No pushes for 12 min: running full CI.' },
-      openPulls: [
-        pull({ number: 1, draft: true }),
-        pull({ number: 2, fromFork: true }),
-        pull({ number: 3, headSha: 's3' }),
-        pull({ number: 4, headSha: 's4' }),
-        pull({ number: 5, headSha: 's5' }),
-      ],
-      lastPushAt: minutesAgo(30),
-    })
-    const result = await runSweep(api, config({ mode: 'sweep' }), log(), NOW)
-    expect(result).toEqual({ started: [], checked: 3 })
-    expect(api.getPull).not.toHaveBeenCalled()
+  it('cancelled status no longer says "running", so the next event can start a run', () => {
+    expect(summarizeJobStatus('cancelled').description).not.toContain('running full CI')
   })
 
-  it('checks a bounded number of PRs per run', async () => {
-    const api = fakeApi({ openPulls: Array.from({ length: 50 }, (_, i) => pull({ number: i + 1, headSha: `s${i}` })) })
-    expect((await runSweep(api, config({ mode: 'sweep' }), log(), NOW)).checked).toBe(MAX_PRS_PER_SWEEP)
-  })
-
-  it('warns and carries on if a dispatch fails', async () => {
-    const api = fakeApi({ ...waiting, openPulls: [pull()], lastPushAt: minutesAgo(15), dispatchError: new Error('no workflow_dispatch trigger') })
-    const l = log()
-    expect((await runSweep(api, config({ mode: 'sweep' }), l, NOW)).started).toEqual([])
-    expect(l.warning).toHaveBeenCalledWith(expect.stringContaining('no workflow_dispatch trigger'))
+  it('rejects anything but a job status', () => {
+    expect(() => summarizeJobStatus('maybe')).toThrow('job_status')
   })
 })

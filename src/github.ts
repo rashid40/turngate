@@ -1,40 +1,32 @@
 import { normalizeLogin } from './config.js'
-import type { Review } from './decide.js'
+import { normalizeSignal, type OpenComment, type Review } from './decide.js'
 
 /**
- * The small slice of the GitHub REST API that TurnGate uses.
+ * The small slice of the GitHub API that TurnGate uses.
  * Kept as an interface so the logic can be tested with a fake.
  */
 export interface GitHubApi {
   getPull(n: number): Promise<PullInfo>
   listReviews(n: number): Promise<RawReview[]>
-  /** Inline review comments on the PR, with the review each belongs to. */
-  listReviewCommentReviewIds(n: number): Promise<number[]>
+  /** Review conversations on the PR, with their resolved and outdated state. */
+  listReviewThreads(n: number): Promise<RawThread[]>
+  /** Logins of bots that reviewed the repo's most recently merged PRs. */
+  listRecentReviewerBots(): Promise<string[]>
+  /** Check runs on a commit. */
+  listCheckRuns(sha: string): Promise<RawCheckRun[]>
   /** PR commit SHAs, oldest first. */
   listPullCommitShas(n: number): Promise<string[]>
-  getCommitDate(sha: string): Promise<Date>
-  /** Latest state and description of our status context on a commit, or undefined. */
+  /** Latest state and description of a status context on a commit, or undefined. */
   getStatus(sha: string, context: string): Promise<StatusInfo | undefined>
   /** Files changed between two commits, or null if the list is incomplete. */
   compareFiles(base: string, head: string): Promise<string[] | null>
   setStatus(sha: string, state: 'pending' | 'success' | 'failure', context: string, description: string, targetUrl?: string): Promise<void>
-  requestReviewers(n: number, reviewers: string[]): Promise<void>
-  listOpenPulls(): Promise<OpenPull[]>
-  dispatchWorkflow(workflow: string, ref: string, inputs: Record<string, string>): Promise<void>
-}
-
-export interface StatusInfo {
-  state: string
-  description: string
-}
-
-export interface OpenPull {
-  number: number
-  draft: boolean
-  headSha: string
-  headRef: string
-  /** True when the PR comes from a fork; the sweep can't start CI on those. */
-  fromFork: boolean
+  /** The PR comment whose body contains the marker, if any. */
+  findComment(n: number, marker: string): Promise<PrComment | undefined>
+  createComment(n: number, body: string): Promise<PrComment>
+  updateComment(id: number, body: string): Promise<void>
+  removeLabel(n: number, label: string): Promise<void>
+  requestCopilotReview(n: number): Promise<void>
 }
 
 export interface PullInfo {
@@ -42,23 +34,49 @@ export interface PullInfo {
   draft: boolean
   headSha: string
   labels: string[]
+  /** Logins of bots currently requested as reviewers, e.g. "Copilot". */
+  requestedBots: string[]
 }
 
 export interface RawReview {
-  id: number
   login: string
   userType: string
   commitId: string | null
   state: string
-  body: string | null
+}
+
+export interface RawThread {
+  isResolved: boolean
+  isOutdated: boolean
+  path: string
+  line: number | null
+  /** The first comment of the conversation. */
+  author: string
+  body: string
+  url: string
+}
+
+export interface RawCheckRun {
+  name: string
+  appSlug: string
+  status: string
+}
+
+export interface StatusInfo {
+  state: string
+  description: string
+}
+
+export interface PrComment {
+  id: number
+  body: string
+  url: string
 }
 
 /** How many recent PR commits to search for the last passing one. */
 export const MAX_COMMITS_TO_SCAN = 20
 
-export function toReviews(raw: readonly RawReview[], commentReviewIds: readonly number[]): Review[] {
-  const counts = new Map<number, number>()
-  for (const id of commentReviewIds) counts.set(id, (counts.get(id) ?? 0) + 1)
+export function toReviews(raw: readonly RawReview[]): Review[] {
   return raw
     .filter((r) => r.commitId !== null && r.state !== 'PENDING' && r.state !== 'DISMISSED')
     .map((r) => ({
@@ -66,8 +84,68 @@ export function toReviews(raw: readonly RawReview[], commentReviewIds: readonly 
       isBot: r.userType === 'Bot',
       commitId: r.commitId as string,
       state: r.state,
-      commentCount: counts.get(r.id) ?? 0,
-      hasBody: (r.body ?? '').trim().length > 0,
+    }))
+}
+
+/** Everyone who signalled "done" on the head commit, normalized and de-duplicated. */
+export function collectDoneSignals(headSha: string, reviews: readonly Review[], checkRuns: readonly RawCheckRun[]): string[] {
+  const out = new Set<string>()
+  for (const r of reviews) if (r.commitId === headSha) out.add(r.reviewer)
+  for (const c of checkRuns) {
+    if (c.status !== 'completed') continue
+    out.add(normalizeSignal(c.appSlug))
+    out.add(normalizeSignal(c.name))
+  }
+  out.delete('')
+  return [...out].sort()
+}
+
+/** Removes every `open ... close` block; an unclosed block runs to the end. */
+function cutBlocks(text: string, open: string, close: string): string {
+  let out = text
+  for (let i = out.indexOf(open); i !== -1; i = out.indexOf(open)) {
+    const j = out.indexOf(close, i + open.length)
+    out = out.slice(0, i) + (j === -1 ? '' : out.slice(j + close.length))
+  }
+  return out
+}
+
+/** Drops HTML comments, collapsed sections and tags, leaving no "<" or ">" behind. */
+export function stripHtml(text: string): string {
+  const visible = cutBlocks(cutBlocks(text, '<!--', '-->'), '<details', '</details>')
+  let out = ''
+  let inTag = false
+  for (const ch of visible) {
+    if (ch === '<') inTag = true
+    else if (ch === '>') inTag = false
+    else if (!inTag) out += ch
+  }
+  return out
+}
+
+/** Shortest useful one-line summary of a review comment. */
+export function summarize(body: string, max = 100): string {
+  const text = stripHtml(body)
+  const line =
+    text
+      .split('\n')
+      // Skip italic tag lines such as CodeRabbit's "_⚠️ Potential issue_".
+      .filter((l) => !/^\s*_[^_]+_\s*$/.test(l))
+      .map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, '').trim())
+      .find((l) => l.length > 0) ?? ''
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/** Conversations that still need attention: not resolved, and the code under them has not changed. */
+export function openComments(threads: readonly RawThread[]): OpenComment[] {
+  return threads
+    .filter((t) => !t.isResolved && !t.isOutdated)
+    .map((t) => ({
+      author: normalizeLogin(t.author),
+      path: t.path,
+      line: t.line,
+      url: t.url,
+      summary: summarize(t.body),
     }))
 }
 

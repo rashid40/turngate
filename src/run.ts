@@ -1,11 +1,11 @@
-import type { Config } from './config.js'
-import { decide, expectedReviewers, type Decision, type Facts } from './decide.js'
-import { changedSinceLastPass, toReviews, type GitHubApi } from './github.js'
-import { summarizeResults } from './report.js'
+import { STATUS_CONTEXT, RUN_LABEL, type Config } from './config.js'
+import { COMMENT_MARKER, finalComment, runningComment, waitingComment } from './comment.js'
+import { decide, RUNNING_PHRASE, sameReviewer, type Decision, type Facts, type OpenComment } from './decide.js'
+import { changedSinceLastPass, collectDoneSignals, openComments, toReviews, type GitHubApi } from './github.js'
+import { summarizeJobStatus } from './report.js'
 
 export interface EventContext {
   eventName: string
-  action?: string
   /** PR number from the event payload, if any. */
   prNumber?: number
   /** Commit the run is for when there is no PR (e.g. push). */
@@ -21,156 +21,130 @@ export interface Logger {
 export interface GateResult {
   run: boolean
   reason: string
+  open: OpenComment[]
 }
 
-const COPILOT_REVIEWER = 'copilot-pull-request-reviewer[bot]'
-
-async function safeSetStatus(
-  api: GitHubApi,
-  log: Logger,
-  ...args: Parameters<GitHubApi['setStatus']>
-): Promise<void> {
+async function attempt(log: Logger, what: string, fn: () => Promise<unknown>): Promise<void> {
   try {
-    await api.setStatus(...args)
+    await fn()
   } catch (err) {
-    // Typical cause: PR from a fork, where the token is read-only.
-    log.warning(`Could not post the "${args[2]}" status: ${(err as Error).message}`)
+    // Typical cause: a PR from a fork, where the token is read-only.
+    log.warning(`Could not ${what}: ${(err as Error).message}`)
   }
 }
 
-export async function gatherFacts(api: GitHubApi, ctx: EventContext, prNumber: number, config: Config, now: Date): Promise<Facts> {
+async function optional<T>(log: Logger, what: string, fn: () => Promise<T[]>): Promise<T[]> {
+  try {
+    return await fn()
+  } catch (err) {
+    log.warning(`Could not read ${what} (${(err as Error).message}); continuing without it.`)
+    return []
+  }
+}
+
+export async function gatherFacts(api: GitHubApi, prNumber: number, config: Config, log: Logger): Promise<Facts> {
   const pull = await api.getPull(prNumber)
-  const [rawReviews, commentIds, lastPushAt, changed] = await Promise.all([
+  const [rawReviews, threads, recentBots, checkRuns, changed, current] = await Promise.all([
     api.listReviews(prNumber),
-    api.listReviewCommentReviewIds(prNumber),
-    api.getCommitDate(pull.headSha),
-    changedSinceLastPass(api, prNumber, pull.headSha, config.statusContext),
+    api.listReviewThreads(prNumber),
+    config.aiReviewers === 'auto' ? optional(log, 'recent PR reviewers', () => api.listRecentReviewerBots()) : Promise.resolve([]),
+    optional(log, 'check runs (add "checks: read")', () => api.listCheckRuns(pull.headSha)),
+    changedSinceLastPass(api, prNumber, pull.headSha, STATUS_CONTEXT),
+    api.getStatus(pull.headSha, STATUS_CONTEXT),
   ])
+  const reviews = toReviews(rawReviews)
   return {
-    event: ctx.eventName,
-    action: ctx.action,
     isPullRequest: true,
     draft: pull.draft,
     headSha: pull.headSha,
-    lastPushAt,
-    now,
-    reviews: toReviews(rawReviews, commentIds),
     labels: pull.labels,
+    reviews,
+    knownBots: [...pull.requestedBots, ...recentBots],
+    requestedBots: pull.requestedBots,
+    doneSignals: collectDoneSignals(pull.headSha, reviews, checkRuns),
+    openComments: openComments(threads),
+    alreadyRunning: current?.state === 'pending' && current.description.includes(RUNNING_PHRASE),
     changedSinceLastPass: changed,
   }
 }
 
-export async function runGate(api: GitHubApi, ctx: EventContext, config: Config, log: Logger, now = new Date()): Promise<GateResult> {
-  const prNumber = config.prNumber ?? ctx.prNumber
+/** Creates or edits TurnGate's single PR comment. Never creates one just to say "running". */
+async function upsertComment(api: GitHubApi, prNumber: number, body: string, createIfMissing: boolean): Promise<string | undefined> {
+  const existing = await api.findComment(prNumber, COMMENT_MARKER)
+  if (existing) {
+    if (existing.body !== body) await api.updateComment(existing.id, body)
+    return existing.url
+  }
+  if (!createIfMissing) return undefined
+  return (await api.createComment(prNumber, body)).url
+}
 
-  if (prNumber === undefined) {
-    const decision: Decision = decide(
-      {
-        event: ctx.eventName,
-        action: ctx.action,
-        isPullRequest: false,
-        draft: false,
-        headSha: ctx.sha,
-        lastPushAt: now,
-        now,
-        reviews: [],
-        labels: [],
-        changedSinceLastPass: null,
-      },
-      config,
+export async function runGate(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<GateResult> {
+  if (ctx.prNumber === undefined) {
+    const reason = `Not a pull request: ${RUNNING_PHRASE}.`
+    log.info(reason)
+    await attempt(log, `post the "${STATUS_CONTEXT}" status`, () =>
+      api.setStatus(ctx.sha, 'pending', STATUS_CONTEXT, reason, ctx.runUrl),
     )
-    log.info(decision.reason)
-    await safeSetStatus(api, log, ctx.sha, 'pending', config.statusContext, decision.reason, ctx.runUrl)
-    return { run: decision.run, reason: decision.reason }
+    return { run: true, reason, open: [] }
   }
 
-  const facts = await gatherFacts(api, ctx, prNumber, config, now)
-  const decision = decide(facts, config)
+  const prNumber = ctx.prNumber
+  const facts = await gatherFacts(api, prNumber, config, log)
+  const decision: Decision = decide(facts, config)
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`)
 
-  await safeSetStatus(api, log, facts.headSha, decision.state, config.statusContext, decision.reason, ctx.runUrl)
+  if (decision.state === 'none') return { run: false, reason: decision.reason, open: [] }
 
-  if (decision.run && config.requestAiRereview) {
-    const copilotDone = facts.reviews.some(
-      (r) => (r.reviewer === 'copilot' || r.reviewer === 'copilot-pull-request-reviewer') && r.commitId === facts.headSha,
-    )
-    const wanted = expectedReviewers(config, facts.reviews)
-    const copilotWanted = config.aiReviewers === 'auto' || wanted.some((w) => w.startsWith('copilot'))
-    if (!copilotDone && copilotWanted) {
-      try {
-        await api.requestReviewers(prNumber, [COPILOT_REVIEWER])
-        log.info('Requested one Copilot re-review for this round.')
-      } catch (err) {
-        log.warning(`Could not request a Copilot re-review: ${(err as Error).message}`)
-      }
-    }
+  let commentUrl: string | undefined
+  await attempt(log, 'update the TurnGate PR comment', async () => {
+    const body = decision.run
+      ? runningComment(facts.headSha, decision.reason)
+      : decision.state === 'success'
+        ? finalComment(facts.headSha, 'success')
+        : waitingComment(decision, facts.headSha)
+    // Only a hold is worth a new comment. Other states just update an existing one.
+    commentUrl = await upsertComment(api, prNumber, body, !decision.run && decision.state === 'pending')
+  })
+
+  const description = decision.run || decision.state === 'success' ? decision.reason : `${decision.reason} See the TurnGate comment.`
+  await attempt(log, `post the "${STATUS_CONTEXT}" status`, () =>
+    api.setStatus(facts.headSha, decision.state as 'pending' | 'success', STATUS_CONTEXT, description, commentUrl ?? ctx.runUrl),
+  )
+
+  if (decision.run && facts.labels.includes(RUN_LABEL)) {
+    // The label is a one-time button: take it off so later pushes follow the normal rule.
+    await attempt(log, `remove the "${RUN_LABEL}" label`, () => api.removeLabel(prNumber, RUN_LABEL))
   }
 
-  return { run: decision.run, reason: decision.reason }
+  // Copilot only re-reviews new pushes when "Review new pushes" is on. If every
+  // comment is dealt with and Copilot is the one missing, ask it once.
+  const copilotMissing = decision.waitingFor.some((w) => sameReviewer('copilot', w))
+  const copilotRequested = facts.requestedBots.some((b) => sameReviewer('copilot', b))
+  if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
+    await attempt(log, 'request a Copilot review', () => api.requestCopilotReview(prNumber))
+  }
+
+  return { run: decision.run, reason: decision.reason, open: decision.open }
 }
 
-export async function runReport(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<void> {
-  if (!config.results) {
-    throw new Error('Report mode needs the "results" input: results: ${{ toJSON(needs) }}')
-  }
-  const outcome = summarizeResults(config.results)
-  if (!outcome.post) {
-    log.info(outcome.reason)
+export async function runReport(api: GitHubApi, ctx: EventContext, config: Config, log: Logger, gateRan: boolean): Promise<void> {
+  if (!gateRan) {
+    log.info('TurnGate did not start full CI in this job, so its status stands.')
     return
   }
-
-  const prNumber = config.prNumber ?? ctx.prNumber
-  const sha = prNumber === undefined ? ctx.sha : (await api.getPull(prNumber)).headSha
+  const outcome = summarizeJobStatus(config.jobStatus ?? '')
+  const sha = ctx.prNumber === undefined ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha
   log.info(`${outcome.state}: ${outcome.description}`)
-  await safeSetStatus(api, log, sha, outcome.state, config.statusContext, outcome.description, ctx.runUrl)
-}
 
-/** Gate reasons for a started run all contain this phrase. */
-const RUNNING_PHRASE = 'running full CI'
-
-/** Most PRs one sweep looks at, to keep each scheduled run short. */
-export const MAX_PRS_PER_SWEEP = 30
-
-export interface SweepResult {
-  started: number[]
-  checked: number
-}
-
-/**
- * Scheduled mode. For each open PR that TurnGate is holding (status pending,
- * not already running), re-checks the rules and, if the round has settled,
- * starts the CI workflow for that PR with workflow_dispatch.
- */
-export async function runSweep(api: GitHubApi, config: Config, log: Logger, now = new Date()): Promise<SweepResult> {
-  const pulls = (await api.listOpenPulls()).filter((p) => !p.draft && !p.fromFork).slice(0, MAX_PRS_PER_SWEEP)
-  const started: number[] = []
-
-  for (const pull of pulls) {
-    const status = await api.getStatus(pull.headSha, config.statusContext)
-    if (!status) {
-      log.info(`PR #${pull.number}: no ${config.statusContext} status yet, skipping.`)
-      continue
-    }
-    if (status.state !== 'pending' || status.description.includes(RUNNING_PHRASE)) {
-      log.info(`PR #${pull.number}: ${status.state}, ${status.description} Nothing to do.`)
-      continue
-    }
-
-    const facts = await gatherFacts(api, { eventName: 'schedule', sha: pull.headSha }, pull.number, config, now)
-    const decision = decide(facts, config)
-    if (!decision.run) {
-      log.info(`PR #${pull.number}: ${decision.reason}`)
-      continue
-    }
-
-    try {
-      await api.dispatchWorkflow(config.workflow, pull.headRef, { pr: String(pull.number) })
-      started.push(pull.number)
-      log.info(`PR #${pull.number}: ${decision.reason} Started ${config.workflow}.`)
-    } catch (err) {
-      log.warning(`PR #${pull.number}: could not start ${config.workflow}: ${(err as Error).message}`)
-    }
+  let commentUrl: string | undefined
+  if (ctx.prNumber !== undefined) {
+    const prNumber = ctx.prNumber
+    await attempt(log, 'update the TurnGate PR comment', async () => {
+      commentUrl = await upsertComment(api, prNumber, finalComment(sha, outcome.final), false)
+    })
   }
-
-  return { started, checked: pulls.length }
+  await attempt(log, `post the "${STATUS_CONTEXT}" status`, () =>
+    api.setStatus(sha, outcome.state, STATUS_CONTEXT, outcome.description, commentUrl ?? ctx.runUrl),
+  )
 }

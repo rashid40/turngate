@@ -1,4 +1,4 @@
-import { normalizeLogin, type Config } from './config.js'
+import { normalizeLogin, RUN_LABEL, type Config } from './config.js'
 import { matchesAny } from './glob.js'
 
 export interface Review {
@@ -8,26 +8,36 @@ export interface Review {
   /** Commit the review was made on. */
   commitId: string
   state: string
-  /** Inline comments attached to this review. */
-  commentCount: number
-  /** True if the review has a non-empty summary body. */
-  hasBody: boolean
+}
+
+/** An AI review comment whose conversation is still open. */
+export interface OpenComment {
+  author: string
+  path: string
+  line: number | null
+  url: string
+  /** First line of the comment, shortened. */
+  summary: string
 }
 
 export interface Facts {
-  /** github.event_name */
-  event: string
-  /** payload.action, e.g. "synchronize", "ready_for_review", "submitted". */
-  action?: string
   /** False for push events and other runs not tied to a pull request. */
   isPullRequest: boolean
   draft: boolean
   headSha: string
-  /** When the head commit was pushed (committer date). */
-  lastPushAt: Date
-  now: Date
-  reviews: Review[]
   labels: string[]
+  /** Reviews on this PR. */
+  reviews: Review[]
+  /** Bots seen as reviewers elsewhere: requested on this PR, or reviewing recent merged PRs. */
+  knownBots: string[]
+  /** Bots with a review request pending on this PR right now. */
+  requestedBots: string[]
+  /** Who signalled "done" on the head commit: reviewers of it and apps whose check on it finished. */
+  doneSignals: string[]
+  /** Review conversations that are not resolved and whose code has not changed. */
+  openComments: OpenComment[]
+  /** True when TurnGate already started full CI for this exact commit. */
+  alreadyRunning: boolean
   /**
    * Files changed since the most recent commit on this PR that passed full CI.
    * `null` when no commit has passed yet, or the change list could not be
@@ -36,143 +46,119 @@ export interface Facts {
   changedSinceLastPass: string[] | null
 }
 
-export type DecisionState = 'pending' | 'success'
-
 export interface Decision {
-  /** Whether the expensive jobs should run now. */
+  /** Whether the expensive steps should run now. */
   run: boolean
-  /** Status to post when not running. When running, the status is pending until report. */
-  state: DecisionState
+  /** Status to post. "none" leaves the current status alone. */
+  state: 'pending' | 'success' | 'none'
   reason: string
+  /** Reviewers that have not reviewed the latest commit yet. */
+  waitingFor: string[]
+  /** AI comments still open. */
+  open: OpenComment[]
 }
 
-export const RUN_LABEL = 'turngate:run'
+/** Every reason that starts a run contains this phrase. */
+export const RUNNING_PHRASE = 'running full CI'
 
-/** GitHub uses different logins for Copilot in settings and in review payloads. */
+/** GitHub uses different logins for Copilot in different places. */
 const ALIASES: Record<string, string[]> = {
   'copilot-pull-request-reviewer': ['copilot'],
   copilot: ['copilot-pull-request-reviewer'],
 }
 
-function sameReviewer(configured: string, actual: string): boolean {
-  if (configured === actual) return true
-  return (ALIASES[configured] ?? []).includes(actual)
+/** Lowercase, strip "[bot]", drop spaces: "CodeRabbit" -> "coderabbit". */
+export function normalizeSignal(name: string): string {
+  return normalizeLogin(name).replace(/\s+/g, '')
 }
 
-function minutes(ms: number): string {
-  const m = Math.floor(ms / 60_000)
-  return m === 1 ? '1 min' : `${m} min`
+/**
+ * Loose match between a reviewer and a signal, so that "coderabbitai" matches
+ * the "CodeRabbit" check and "copilot" matches "copilot-pull-request-reviewer".
+ */
+export function sameReviewer(configured: string, actual: string): boolean {
+  const a = normalizeSignal(configured)
+  const b = normalizeSignal(actual)
+  if (a === b) return true
+  if ((ALIASES[a] ?? []).includes(b)) return true
+  return Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))
 }
 
-export function expectedReviewers(config: Config, reviews: readonly Review[]): string[] {
+/** Bots that post reviews but are not AI reviewers worth waiting for. */
+const NOT_AI_REVIEWERS = ['github-actions', 'dependabot']
+
+/** Reviewers to wait for: the configured list, or every bot seen reviewing. */
+export function expectedReviewers(config: Config, facts: Pick<Facts, 'reviews' | 'knownBots'>): string[] {
   if (config.aiReviewers !== 'auto') return config.aiReviewers
-  return [...new Set(reviews.filter((r) => r.isBot).map((r) => r.reviewer))].sort()
+  const found: string[] = []
+  for (const name of [...facts.reviews.filter((r) => r.isBot).map((r) => r.reviewer), ...facts.knownBots]) {
+    if (NOT_AI_REVIEWERS.includes(normalizeSignal(name))) continue
+    if (!found.some((f) => sameReviewer(f, name))) found.push(normalizeSignal(name))
+  }
+  return found.sort()
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+function result(run: boolean, state: Decision['state'], reason: string, extra: Partial<Decision> = {}): Decision {
+  return { run, state, reason, waitingFor: [], open: [], ...extra }
 }
 
 /**
  * The core rule. Pure: no I/O, so every branch is unit tested.
  *
- * Order matters: explicit triggers first, then the "already passed" shortcut,
- * then the round logic.
+ * A review round is over when every AI reviewer has reviewed the latest
+ * commit and none of their comments is still open. A comment stops being
+ * open when the code under it changes (fixed) or its conversation is
+ * resolved (skipped on purpose).
  */
 export function decide(facts: Facts, config: Config): Decision {
-  // 1. Not a PR (e.g. push to main): always run full CI.
   if (!facts.isPullRequest) {
-    return { run: true, state: 'pending', reason: 'Not a pull request: running full CI.' }
+    return result(true, 'pending', `Not a pull request: ${RUNNING_PHRASE}.`)
   }
 
-  // 2. Explicit requests from a person.
-  if (facts.event === 'workflow_dispatch') {
-    return { run: true, state: 'pending', reason: 'Started manually: running full CI.' }
-  }
   if (facts.labels.includes(RUN_LABEL)) {
-    return { run: true, state: 'pending', reason: `Label "${RUN_LABEL}" is set: running full CI.` }
+    return result(true, 'pending', `Label "${RUN_LABEL}" added: ${RUNNING_PHRASE}.`)
   }
 
-  // 3. Drafts wait until they are marked ready.
+  if (facts.alreadyRunning) {
+    return result(false, 'none', 'Full CI is already running for this commit.')
+  }
+
   if (facts.draft) {
-    return { run: false, state: 'pending', reason: 'Draft PR: full CI runs when it is marked ready for review.' }
+    return result(false, 'pending', 'Draft PR: full CI runs once it is marked ready for review.')
   }
 
-  // 4. Nothing worth testing changed since the last passing commit.
   if (facts.changedSinceLastPass !== null) {
     const relevant = facts.changedSinceLastPass.filter((f) => !matchesAny(f, config.ignorePaths))
     if (relevant.length === 0) {
-      return {
-        run: false,
-        state: 'success',
-        reason:
-          facts.changedSinceLastPass.length === 0
-            ? 'This commit already passed full CI.'
-            : 'Same code already passed: only ignored files changed.',
-      }
+      return result(
+        false,
+        'success',
+        facts.changedSinceLastPass.length === 0
+          ? 'This commit already passed full CI.'
+          : 'Same code already passed full CI: only ignored files changed.',
+      )
     }
   }
 
-  // 5. Marking the PR ready is an explicit "it's CI's turn".
-  if (facts.event === 'pull_request' && facts.action === 'ready_for_review') {
-    return { run: true, state: 'pending', reason: 'Marked ready for review: running full CI.' }
+  const expected = expectedReviewers(config, facts)
+  if (expected.length === 0) {
+    return result(true, 'pending', `No AI reviewers to wait for: ${RUNNING_PHRASE}.`)
   }
 
-  const quietMs = Math.max(0, facts.now.getTime() - facts.lastPushAt.getTime())
-  const quietEnough = quietMs >= config.quietMinutes * 60_000
+  const open = facts.openComments.filter((c) => expected.some((e) => sameReviewer(e, c.author)))
+  const waitingFor = expected.filter((e) => !facts.doneSignals.some((d) => sameReviewer(e, d)))
 
-  // 6. Safety limit so a stuck reviewer never blocks CI forever.
-  if (quietMs >= config.maxWaitMinutes * 60_000) {
-    return {
-      run: true,
-      state: 'pending',
-      reason: `No pushes for ${minutes(quietMs)} (max wait reached): running full CI.`,
-    }
+  if (open.length > 0 || waitingFor.length > 0) {
+    const parts: string[] = []
+    if (open.length > 0) parts.push(`${plural(open.length, 'AI comment')} open`)
+    if (waitingFor.length > 0) parts.push(`waiting for ${waitingFor.join(', ')} to review the latest commit`)
+    const text = parts.join(', ')
+    return result(false, 'pending', `${text.charAt(0).toUpperCase()}${text.slice(1)}.`, { waitingFor, open })
   }
 
-  // 7. Round logic.
-  const expected = expectedReviewers(config, facts.reviews)
-  if (expected.length > 0) {
-    const onHead = facts.reviews.filter((r) => r.commitId === facts.headSha)
-    const missing = expected.filter((e) => !onHead.some((r) => sameReviewer(e, r.reviewer)))
-    if (missing.length > 0) {
-      return {
-        run: false,
-        state: 'pending',
-        reason: `Waiting for ${missing.join(', ')} to review the latest commit.`,
-      }
-    }
-
-    const expectedOnHead = onHead.filter((r) => expected.some((e) => sameReviewer(e, r.reviewer)))
-    const clean = expectedOnHead.every(
-      (r) => r.commentCount === 0 && r.state !== 'CHANGES_REQUESTED' && (r.state === 'APPROVED' || !r.hasBody),
-    )
-    if (clean) {
-      return {
-        run: true,
-        state: 'pending',
-        reason: 'Review round finished with no new comments: running full CI.',
-      }
-    }
-    if (quietEnough) {
-      return {
-        run: true,
-        state: 'pending',
-        reason: `Reviewers done and no pushes for ${minutes(quietMs)}: running full CI.`,
-      }
-    }
-    return {
-      run: false,
-      state: 'pending',
-      reason: `Reviewers left comments. Waiting for fixes, or ${config.quietMinutes} min with no pushes.`,
-    }
-  }
-
-  // 8. No AI reviewers involved: plain quiet period.
-  if (quietEnough) {
-    return { run: true, state: 'pending', reason: `No pushes for ${minutes(quietMs)}: running full CI.` }
-  }
-  return {
-    run: false,
-    state: 'pending',
-    reason: `Waiting for ${config.quietMinutes} min with no pushes (last push ${minutes(quietMs)} ago).`,
-  }
+  return result(true, 'pending', `Review round finished, no AI comments open: ${RUNNING_PHRASE}.`)
 }
-
-export { normalizeLogin }

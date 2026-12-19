@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, typecheck, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+
+  check-dist:
+    name: dist is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Compare dist with the committed bundle
+        run: |
+          if ! git diff --exit-code --stat -- dist/; then
+            echo "::error::dist/ is out of date. Run 'npm run build' and commit the result."
+            exit 1
+          fi
+
+  # Runs the action from this branch against this PR, so every change is
+  # exercised end to end. Quiet and max wait are 0 so it never holds CI here.
+  self-test:
+    name: Self-test (gate + report)
+    if: github.event_name == 'pull_request'
+    needs: [test, check-dist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        uses: ./
+        with:
+          quiet_minutes: "0"
+          max_wait_minutes: "0"
+          status_context: turngate/self-test
+      - name: Check the gate output
+        env:
+          RUN: ${{ steps.gate.outputs.run }}
+          REASON: ${{ steps.gate.outputs.reason }}
+        run: |
+          echo "run=$RUN reason=$REASON"
+          test -n "$REASON"
+      - uses: ./
+        with:
+          mode: report
+          status_context: turngate/self-test
+          results: '{"gate":{"result":"success","outputs":{"run":"${{ steps.gate.outputs.run }}"}},"self-test":{"result":"success"}}'

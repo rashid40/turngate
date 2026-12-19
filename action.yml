@@ -1,0 +1,61 @@
+name: TurnGate
+description: CI gate for AI review rounds. Runs your full pipeline once per review round, not on every push.
+author: rashid40
+branding:
+  icon: pause-circle
+  color: blue
+
+inputs:
+  mode:
+    description: '"gate" (default) decides whether full CI runs. "report" posts the final status after your jobs finish.'
+    required: false
+    default: gate
+  quiet_minutes:
+    description: Minutes with no new pushes before a round counts as settled.
+    required: false
+    default: "10"
+  max_wait_minutes:
+    description: Safety limit. Full CI runs after this many quiet minutes even if an AI reviewer never finishes.
+    required: false
+    default: "60"
+  ai_reviewers:
+    description: >-
+      Comma-separated reviewer logins to wait for, for example
+      "coderabbitai, copilot-pull-request-reviewer". "auto" waits for any bot
+      account that has reviewed the PR.
+    required: false
+    default: auto
+  ignore_paths:
+    description: Comma or newline separated globs. Changes only in these files never trigger a full run.
+    required: false
+    default: "**/*.md, docs/**"
+  request_ai_rereview:
+    description: When a round settles, request one Copilot re-review. Needs pull-requests write permission.
+    required: false
+    default: "false"
+  status_context:
+    description: Name of the commit status TurnGate posts. Make this the required check in branch protection.
+    required: false
+    default: turngate
+  pr_number:
+    description: PR number, for runs started by workflow_dispatch.
+    required: false
+    default: ""
+  results:
+    description: 'Report mode only: pass "${{ toJSON(needs) }}".'
+    required: false
+    default: ""
+  token:
+    description: Token used to read the PR and post the status.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  run:
+    description: '"true" when the round is settled and full CI should run.'
+  reason:
+    description: Short human-readable reason for the decision.
+
+runs:
+  using: node24
+  main: dist/index.js

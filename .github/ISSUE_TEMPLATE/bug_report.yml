@@ -1,0 +1,27 @@
+name: Bug report
+description: TurnGate ran (or skipped) CI when it should not have
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the TurnGate "reason" from the job log or the status on your PR.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Your workflow file (the TurnGate parts)
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: TurnGate version
+      placeholder: v1.0.0

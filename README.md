@@ -73,7 +73,7 @@ jobs:
 
   turngate-report:
     needs: [gate, test]                          # list every job here
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:
@@ -84,6 +84,37 @@ jobs:
 ```
 
 Then in **Settings → Rules**, make the **`turngate`** status a required check. It stays pending until a full run passes on the latest code, so nothing untested can be merged.
+
+### What the gate itself costs
+
+In GitHub Actions every **job** runs on its own machine, and each job is billed for at least 1 minute. So on a push where TurnGate says "wait":
+
+| Job | Billed |
+|---|---|
+| `gate` | ~1 min |
+| expensive jobs (`test`, …) | 0, they never start |
+| `turngate-report` | 0, it only runs after a full run |
+
+**Tip: make the gate free.** If you already have a cheap job that runs on every push (like lint), put the TurnGate step inside it instead of in its own job. Then no extra machine is used at all:
+
+```yaml
+jobs:
+  lint:                                          # cheap job + gate in one
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    outputs:
+      run: ${{ steps.turngate.outputs.run }}
+    steps:
+      - id: turngate
+        uses: rashid40/turngate@v1
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run lint
+
+  test:
+    needs: lint
+    if: needs.lint.outputs.run == 'true'
+    # ...
+```
 
 ---
 
@@ -231,7 +262,7 @@ jobs:
 
   turngate-report:
     needs: [gate, lint, test, build]
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:
@@ -319,7 +350,7 @@ jobs:
 
   turngate-report:
     needs: [gate, compile, quality]
-    if: always()
+    if: always() && needs.gate.outputs.run == 'true'   # only after a full run
     runs-on: ubuntu-latest
     permissions: { statuses: write, pull-requests: read }
     steps:

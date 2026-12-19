@@ -42,7 +42,7 @@ inputs:
     required: false
     default: ""
   results:
-    description: 'Report mode only: pass "${{ toJSON(needs) }}".'
+    description: Report mode only. Pass toJSON(needs) wrapped in an expression, as shown in the README.
     required: false
     default: ""
   token:

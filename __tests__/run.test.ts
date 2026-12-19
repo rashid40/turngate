@@ -129,6 +129,9 @@ describe('github helpers', () => {
     expect(summarize('<!-- x -->\n<details>hide</details>\n## **Use const**')).toBe('Use const')
     expect(summarize('')).toBe('')
     expect(summarize('<scr<script>ipt>alert(1)')).toBe('iptalert(1)')
+    expect(summarize('ok <!-- never closed')).toBe('ok')
+    expect(summarize('<details>never closed')).toBe('')
+    expect(summarize('a > b')).toBe('a  b')
     expect(summarize('a'.repeat(150))).toHaveLength(100)
   })
 

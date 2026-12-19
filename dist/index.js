@@ -24996,8 +24996,27 @@ function collectDoneSignals(headSha, reviews, checkRuns) {
   out.delete("");
   return [...out].sort();
 }
+function cutBlocks(text, open2, close) {
+  let out = text;
+  for (let i = out.indexOf(open2); i !== -1; i = out.indexOf(open2)) {
+    const j = out.indexOf(close, i + open2.length);
+    out = out.slice(0, i) + (j === -1 ? "" : out.slice(j + close.length));
+  }
+  return out;
+}
+function stripHtml(text) {
+  const visible = cutBlocks(cutBlocks(text, "<!--", "-->"), "<details", "</details>");
+  let out = "";
+  let inTag = false;
+  for (const ch of visible) {
+    if (ch === "<") inTag = true;
+    else if (ch === ">") inTag = false;
+    else if (!inTag) out += ch;
+  }
+  return out;
+}
 function summarize(body, max = 100) {
-  const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<details>[\s\S]*?<\/details>/g, "").replace(/<[^>]+>/g, "").replace(/[<>]/g, "");
+  const text = stripHtml(body);
   const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
 }

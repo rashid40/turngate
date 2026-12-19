@@ -100,14 +100,32 @@ export function collectDoneSignals(headSha: string, reviews: readonly Review[], 
   return [...out].sort()
 }
 
+/** Removes every `open ... close` block; an unclosed block runs to the end. */
+function cutBlocks(text: string, open: string, close: string): string {
+  let out = text
+  for (let i = out.indexOf(open); i !== -1; i = out.indexOf(open)) {
+    const j = out.indexOf(close, i + open.length)
+    out = out.slice(0, i) + (j === -1 ? '' : out.slice(j + close.length))
+  }
+  return out
+}
+
+/** Drops HTML comments, collapsed sections and tags, leaving no "<" or ">" behind. */
+export function stripHtml(text: string): string {
+  const visible = cutBlocks(cutBlocks(text, '<!--', '-->'), '<details', '</details>')
+  let out = ''
+  let inTag = false
+  for (const ch of visible) {
+    if (ch === '<') inTag = true
+    else if (ch === '>') inTag = false
+    else if (!inTag) out += ch
+  }
+  return out
+}
+
 /** Shortest useful one-line summary of a review comment. */
 export function summarize(body: string, max = 100): string {
-  const text = body
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<details>[\s\S]*?<\/details>/g, '')
-    .replace(/<[^>]+>/g, '')
-    // Drop any leftover angle brackets so no HTML survives into our comment.
-    .replace(/[<>]/g, '')
+  const text = stripHtml(body)
   const line =
     text
       .split('\n')

@@ -1873,14 +1873,14 @@ var require_request = __commonJS({
         if (statusCode !== null) {
           this.#publishUpgradeHeaders(statusCode, headers, statusText);
         }
-        const result = this[kHandler].onUpgrade(statusCode, headers, socket);
+        const result2 = this[kHandler].onUpgrade(statusCode, headers, socket);
         if (!this.aborted) {
           this.completed = true;
           if (statusCode !== null) {
             this.#publishUpgradeTrailers();
           }
         }
-        return result;
+        return result2;
       }
       /**
        * @param {number} statusCode
@@ -3361,12 +3361,12 @@ var require_data_url = __commonJS({
       return serialized;
     }
     function collectASequenceOfCodePoints(condition, input, position) {
-      let result = "";
+      let result2 = "";
       while (position.position < input.length && condition(input[position.position])) {
-        result += input[position.position];
+        result2 += input[position.position];
         position.position++;
       }
-      return result;
+      return result2;
     }
     function collectASequenceOfCodePointsFast(char, input, position) {
       const idx = input.indexOf(char, position.position);
@@ -3588,16 +3588,16 @@ var require_data_url = __commonJS({
       if ((2 << 15) - 1 > length) {
         return String.fromCharCode.apply(null, input);
       }
-      let result = "";
+      let result2 = "";
       let i = 0;
       let addition = (2 << 15) - 1;
       while (i < length) {
         if (i + addition > length) {
           addition = length - i;
         }
-        result += String.fromCharCode.apply(null, input.subarray(i, i += addition));
+        result2 += String.fromCharCode.apply(null, input.subarray(i, i += addition));
       }
-      return result;
+      return result2;
     }
     function minimizeSupportedMimeType(mimeType) {
       switch (mimeType.essence) {
@@ -3668,8 +3668,8 @@ var require_webidl = __commonJS({
       return new TypeError(`${message.header}: ${message.message}`);
     };
     webidl.errors.conversionFailed = function(context3) {
-      const plural = context3.types.length === 1 ? "" : " one of";
-      const message = `${context3.argument} could not be converted to${plural}: ${context3.types.join(", ")}.`;
+      const plural2 = context3.types.length === 1 ? "" : " one of";
+      const message = `${context3.argument} could not be converted to${plural2}: ${context3.types.join(", ")}.`;
       return webidl.errors.exception({
         header: context3.prefix,
         message
@@ -3846,15 +3846,15 @@ var require_webidl = __commonJS({
             message: `${argument} ("${webidl.util.Type(O)}") is not an Object.`
           });
         }
-        const result = {};
+        const result2 = {};
         if (!types.isProxy(O)) {
           const keys2 = [...Object.getOwnPropertyNames(O), ...Object.getOwnPropertySymbols(O)];
           for (const key of keys2) {
             const typedKey = keyConverter(key, prefix, argument);
             const typedValue = valueConverter(O[key], prefix, argument);
-            result[typedKey] = typedValue;
+            result2[typedKey] = typedValue;
           }
-          return result;
+          return result2;
         }
         const keys = Reflect.ownKeys(O);
         for (const key of keys) {
@@ -3862,10 +3862,10 @@ var require_webidl = __commonJS({
           if (desc?.enumerable) {
             const typedKey = keyConverter(key, prefix, argument);
             const typedValue = valueConverter(O[key], prefix, argument);
-            result[typedKey] = typedValue;
+            result2[typedKey] = typedValue;
           }
         }
-        return result;
+        return result2;
       };
     };
     webidl.interfaceConverter = function(i) {
@@ -4395,7 +4395,7 @@ var require_util2 = __commonJS({
     }
     var parseHashWithOptions = /(?<algo>sha256|sha384|sha512)-((?<hash>[A-Za-z0-9+/]+|[A-Za-z0-9_-]+)={0,2}(?:\s|$)( +[!-~]*)?)?/i;
     function parseMetadata(metadata) {
-      const result = [];
+      const result2 = [];
       let empty = true;
       for (const token of metadata.split(" ")) {
         empty = false;
@@ -4405,13 +4405,13 @@ var require_util2 = __commonJS({
         }
         const algorithm = parsedToken.groups.algo.toLowerCase();
         if (supportedHashes.includes(algorithm)) {
-          result.push(parsedToken.groups);
+          result2.push(parsedToken.groups);
         }
       }
       if (empty === true) {
         return "no metadata";
       }
-      return result;
+      return result2;
     }
     function getStrongestMetadata(metadataList) {
       let algorithm = metadataList[0].algo;
@@ -4488,12 +4488,12 @@ var require_util2 = __commonJS({
       return normalizedMethodRecordsBase[method.toLowerCase()] ?? method;
     }
     function serializeJavascriptValueToJSONString(value) {
-      const result = JSON.stringify(value);
-      if (result === void 0) {
+      const result2 = JSON.stringify(value);
+      if (result2 === void 0) {
         throw new TypeError("Value is not JSON serializable");
       }
-      assert(typeof result === "string");
-      return result;
+      assert(typeof result2 === "string");
+      return result2;
     }
     var esIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
     function createIterator(name, kInternalIterator, keyIndex = 0, valueIndex = 1) {
@@ -4531,20 +4531,20 @@ var require_util2 = __commonJS({
           }
           const { [keyIndex]: key, [valueIndex]: value } = values[index];
           this.#index = index + 1;
-          let result;
+          let result2;
           switch (this.#kind) {
             case "key":
-              result = key;
+              result2 = key;
               break;
             case "value":
-              result = value;
+              result2 = value;
               break;
             case "key+value":
-              result = [key, value];
+              result2 = [key, value];
               break;
           }
           return {
-            value: result,
+            value: result2,
             done: false
           };
         }
@@ -5235,11 +5235,11 @@ var require_formdata_parser = __commonJS({
           return "failure";
         }
         position.position += 2;
-        const result = parseMultipartFormDataHeaders(input, position);
-        if (result === "failure") {
+        const result2 = parseMultipartFormDataHeaders(input, position);
+        if (result2 === "failure") {
           return "failure";
         }
-        let { name, filename, contentType, encoding } = result;
+        let { name, filename, contentType, encoding } = result2;
         position.position += 2;
         let body;
         {
@@ -6927,17 +6927,17 @@ var require_client_h2 = __commonJS({
       }
     } = http2;
     function parseH2Headers(headers) {
-      const result = [];
+      const result2 = [];
       for (const [name, value] of Object.entries(headers)) {
         if (Array.isArray(value)) {
           for (const subvalue of value) {
-            result.push(Buffer.from(name), Buffer.from(subvalue));
+            result2.push(Buffer.from(name), Buffer.from(subvalue));
           }
         } else {
-          result.push(Buffer.from(name), Buffer.from(value));
+          result2.push(Buffer.from(name), Buffer.from(value));
         }
       }
-      return result;
+      return result2;
     }
     function parseH2ResponseHeaders(headers) {
       const { [HTTP2_HEADER_STATUS]: _statusCode, ...realHeaders } = headers;
@@ -8557,11 +8557,11 @@ var require_balanced_pool = __commonJS({
         return this;
       }
       _updateBalancedPoolStats() {
-        let result = 0;
+        let result2 = 0;
         for (let i = 0; i < this[kClients].length; i++) {
-          result = getGreatestCommonDivisor(this[kClients][i][kWeight], result);
+          result2 = getGreatestCommonDivisor(this[kClients][i][kWeight], result2);
         }
-        this[kGreatestCommonDivisor] = result;
+        this[kGreatestCommonDivisor] = result2;
       }
       removeUpstream(upstream) {
         const upstreamOrigin = parseOrigin(upstream).origin;
@@ -10842,20 +10842,20 @@ var require_mock_utils = __commonJS({
     }
     function generateKeyValues(data) {
       const keys = Object.keys(data);
-      const result = [];
+      const result2 = [];
       for (let i = 0; i < keys.length; ++i) {
         const key = keys[i];
         const value = data[key];
         const name = Buffer.from(`${key}`);
         if (Array.isArray(value)) {
           for (let j = 0; j < value.length; ++j) {
-            result.push(name, Buffer.from(`${value[j]}`));
+            result2.push(name, Buffer.from(`${value[j]}`));
           }
         } else {
-          result.push(name, Buffer.from(`${value}`));
+          result2.push(name, Buffer.from(`${value}`));
         }
       }
-      return result;
+      return result2;
     }
     function getStatusText(statusCode) {
       return STATUS_CODES[statusCode] || "unknown";
@@ -11258,9 +11258,9 @@ var require_pluralizer = __commonJS({
       this: "these"
     };
     module.exports = class Pluralizer {
-      constructor(singular, plural) {
+      constructor(singular, plural2) {
         this.singular = singular;
-        this.plural = plural;
+        this.plural = plural2;
       }
       pluralize(count) {
         const one = count === 1;
@@ -15031,11 +15031,11 @@ var require_util4 = __commonJS({
               queueMicrotask(() => {
                 fr[kState] = "done";
                 try {
-                  const result = packageData(bytes, type, blob.type, encodingName);
+                  const result2 = packageData(bytes, type, blob.type, encodingName);
                   if (fr[kAborted]) {
                     return;
                   }
-                  fr[kResult] = result;
+                  fr[kResult] = result2;
                   fireAProgressEvent("load", fr);
                 } catch (error2) {
                   fr[kError] = error2;
@@ -17350,10 +17350,10 @@ var require_connection = __commonJS({
       const wasClean = ws[kSentClose] === sentCloseFrameState.SENT && ws[kReceivedClose];
       let code = 1005;
       let reason = "";
-      const result = ws[kByteParser].closingInfo;
-      if (result && !result.error) {
-        code = result.code ?? 1005;
-        reason = result.reason;
+      const result2 = ws[kByteParser].closingInfo;
+      if (result2 && !result2.error) {
+        code = result2.code ?? 1005;
+        reason = result2.reason;
       } else if (!ws[kReceivedClose]) {
         code = 1006;
       }
@@ -19310,12 +19310,12 @@ var require_lib = __commonJS({
       };
       return function(mod) {
         if (mod && mod.__esModule) return mod;
-        var result = {};
+        var result2 = {};
         if (mod != null) {
-          for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+          for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result2, mod, k[i]);
         }
-        __setModuleDefault(result, mod);
-        return result;
+        __setModuleDefault(result2, mod);
+        return result2;
       };
     })();
     var __awaiter3 = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
@@ -19339,8 +19339,8 @@ var require_lib = __commonJS({
             reject(e);
           }
         }
-        function step(result) {
-          result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
+        function step(result2) {
+          result2.done ? resolve(result2.value) : adopt(result2.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -20149,8 +20149,8 @@ var __awaiter = function(thisArg, _arguments, P, generator) {
         reject(e);
       }
     }
-    function step(result) {
-      result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
+    function step(result2) {
+      result2.done ? resolve(result2.value) : adopt(result2.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20432,6 +20432,15 @@ var ExitCode;
   ExitCode2[ExitCode2["Success"] = 0] = "Success";
   ExitCode2[ExitCode2["Failure"] = 1] = "Failure";
 })(ExitCode || (ExitCode = {}));
+function exportVariable(name, val) {
+  const convertedVal = toCommandValue(val);
+  process.env[name] = convertedVal;
+  const filePath = process.env["GITHUB_ENV"] || "";
+  if (filePath) {
+    return issueFileCommand("ENV", prepareKeyValueMessage(name, val));
+  }
+  issueCommand("set-env", { name }, convertedVal);
+}
 function getInput(name, options) {
   const val = process.env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] || "";
   if (options && options.required && !val) {
@@ -20539,8 +20548,8 @@ var __awaiter2 = function(thisArg, _arguments, P, generator) {
         reject(e);
       }
     }
-    function step(result) {
-      result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected);
+    function step(result2) {
+      result2.done ? resolve(result2.value) : adopt(result2.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20632,12 +20641,12 @@ function addHook(state, kind, name, hook2) {
   }
   if (kind === "after") {
     hook2 = (method, options) => {
-      let result;
+      let result2;
       return Promise.resolve().then(method.bind(null, options)).then((result_) => {
-        result = result_;
-        return orig(result, options);
+        result2 = result_;
+        return orig(result2, options);
       }).then(() => {
-        return result;
+        return result2;
       });
     };
   }
@@ -20734,16 +20743,16 @@ function isPlainObject(value) {
   return typeof Ctor === "function" && Ctor instanceof Ctor && Function.prototype.call(Ctor) === Function.prototype.call(value);
 }
 function mergeDeep(defaults2, options) {
-  const result = Object.assign({}, defaults2);
+  const result2 = Object.assign({}, defaults2);
   Object.keys(options).forEach((key) => {
     if (isPlainObject(options[key])) {
-      if (!(key in defaults2)) Object.assign(result, { [key]: options[key] });
-      else result[key] = mergeDeep(defaults2[key], options[key]);
+      if (!(key in defaults2)) Object.assign(result2, { [key]: options[key] });
+      else result2[key] = mergeDeep(defaults2[key], options[key]);
     } else {
-      Object.assign(result, { [key]: options[key] });
+      Object.assign(result2, { [key]: options[key] });
     }
   });
-  return result;
+  return result2;
 }
 function removeUndefinedProperties(obj) {
   for (const key in obj) {
@@ -20799,13 +20808,13 @@ function extractUrlVariableNames(url) {
   return matches.map(removeNonChars).reduce((a, b) => a.concat(b), []);
 }
 function omit(object, keysToOmit) {
-  const result = { __proto__: null };
+  const result2 = { __proto__: null };
   for (const key of Object.keys(object)) {
     if (keysToOmit.indexOf(key) === -1) {
-      result[key] = object[key];
+      result2[key] = object[key];
     }
   }
-  return result;
+  return result2;
 }
 function encodeReserved(str) {
   return str.split(/(%[0-9A-Fa-f]{2})/g).map(function(part) {
@@ -20835,28 +20844,28 @@ function isKeyOperator(operator) {
   return operator === ";" || operator === "&" || operator === "?";
 }
 function getValues(context3, operator, key, modifier) {
-  var value = context3[key], result = [];
+  var value = context3[key], result2 = [];
   if (isDefined(value) && value !== "") {
     if (typeof value === "string" || typeof value === "number" || typeof value === "bigint" || typeof value === "boolean") {
       value = value.toString();
       if (modifier && modifier !== "*") {
         value = value.substring(0, parseInt(modifier, 10));
       }
-      result.push(
+      result2.push(
         encodeValue(operator, value, isKeyOperator(operator) ? key : "")
       );
     } else {
       if (modifier === "*") {
         if (Array.isArray(value)) {
           value.filter(isDefined).forEach(function(value2) {
-            result.push(
+            result2.push(
               encodeValue(operator, value2, isKeyOperator(operator) ? key : "")
             );
           });
         } else {
           Object.keys(value).forEach(function(k) {
             if (isDefined(value[k])) {
-              result.push(encodeValue(operator, value[k], k));
+              result2.push(encodeValue(operator, value[k], k));
             }
           });
         }
@@ -20875,24 +20884,24 @@ function getValues(context3, operator, key, modifier) {
           });
         }
         if (isKeyOperator(operator)) {
-          result.push(encodeUnreserved(key) + "=" + tmp.join(","));
+          result2.push(encodeUnreserved(key) + "=" + tmp.join(","));
         } else if (tmp.length !== 0) {
-          result.push(tmp.join(","));
+          result2.push(tmp.join(","));
         }
       }
     }
   } else {
     if (operator === ";") {
       if (isDefined(value)) {
-        result.push(encodeUnreserved(key));
+        result2.push(encodeUnreserved(key));
       }
     } else if (value === "" && (operator === "&" || operator === "?")) {
-      result.push(encodeUnreserved(key) + "=");
+      result2.push(encodeUnreserved(key) + "=");
     } else if (value === "") {
-      result.push("");
+      result2.push("");
     }
   }
-  return result;
+  return result2;
 }
 function parseUrl(template) {
   return {
@@ -21191,14 +21200,14 @@ function parseParameters(header, type, index, len, stopFlags) {
   return { type, index, parameters };
 }
 function unescapeQuotedPairs(str, start, end) {
-  let result = "";
+  let result2 = "";
   for (let index = start; index < end; index++) {
     if (str.charCodeAt(index) === BSLASH) {
-      result += str.slice(start, index);
+      result2 += str.slice(start, index);
       start = ++index;
     }
   }
-  return result + str.slice(start, end);
+  return result2 + str.slice(start, end);
 }
 
 // node_modules/json-with-bigint/json-with-bigint.js
@@ -21431,12 +21440,12 @@ var isContextSourceSupported = () => {
     return featureCache.get(parseFingerprint);
   }
   try {
-    const result = JSON.parse(
+    const result2 = JSON.parse(
       "1",
       (_, __, context3) => !!context3?.source && context3.source === "1"
     );
-    featureCache.set(parseFingerprint, result);
-    return result;
+    featureCache.set(parseFingerprint, result2);
+    return result2;
   } catch {
     featureCache.set(parseFingerprint, false);
     return false;
@@ -21837,16 +21846,16 @@ function graphql(request2, query, options) {
   const parsedOptions = typeof query === "string" ? Object.assign({ query }, options) : query;
   const requestOptions = Object.keys(
     parsedOptions
-  ).reduce((result, key) => {
+  ).reduce((result2, key) => {
     if (NON_VARIABLE_OPTIONS.includes(key)) {
-      result[key] = parsedOptions[key];
-      return result;
+      result2[key] = parsedOptions[key];
+      return result2;
     }
-    if (!result.variables) {
-      result.variables = {};
+    if (!result2.variables) {
+      result2.variables = {};
     }
-    result.variables[key] = parsedOptions[key];
-    return result;
+    result2.variables[key] = parsedOptions[key];
+    return result2;
   }, {});
   const baseUrl2 = parsedOptions.baseUrl || request2.endpoint.DEFAULTS.baseUrl;
   if (GHES_V3_SUFFIX_REGEX.test(baseUrl2)) {
@@ -24595,8 +24604,8 @@ function paginate(octokit, route, parameters, mapFn) {
   );
 }
 function gather(octokit, results, iterator2, mapFn) {
-  return iterator2.next().then((result) => {
-    if (result.done) {
+  return iterator2.next().then((result2) => {
+    if (result2.done) {
       return results;
     }
     let earlyExit = false;
@@ -24604,7 +24613,7 @@ function gather(octokit, results, iterator2, mapFn) {
       earlyExit = true;
     }
     results = results.concat(
-      mapFn ? mapFn(result.value, done) : result.value.data
+      mapFn ? mapFn(result2.value, done) : result2.value.data
     );
     if (earlyExit) {
       return results;
@@ -24656,67 +24665,52 @@ function getOctokit(token, options, ...additionalPlugins) {
 }
 
 // src/config.ts
+var STATUS_CONTEXT = "turngate";
+var RUN_LABEL = "turngate:run";
 function splitList(value) {
   return value.split(/[,\n]/).map((s) => s.trim()).filter((s) => s.length > 0);
 }
 function normalizeLogin(login) {
   return login.trim().toLowerCase().replace(/\[bot\]$/, "");
 }
-function parseMinutes(name, raw, fallback) {
-  if (raw.trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) {
-    throw new Error(`Input "${name}" must be a number of minutes (0 or more), got "${raw}".`);
-  }
-  return n;
-}
-function parseBool(name, raw) {
-  const v = raw.trim().toLowerCase();
-  if (v === "" || v === "false") return false;
-  if (v === "true") return true;
-  throw new Error(`Input "${name}" must be "true" or "false", got "${raw}".`);
-}
 function parseConfig(input) {
-  const modeRaw = input("mode").trim().toLowerCase() || "gate";
-  if (modeRaw !== "gate" && modeRaw !== "report" && modeRaw !== "sweep") {
-    throw new Error(`Input "mode" must be "gate", "report" or "sweep", got "${modeRaw}".`);
-  }
-  const quietMinutes = parseMinutes("quiet_minutes", input("quiet_minutes"), 10);
-  const maxWaitMinutes = parseMinutes("max_wait_minutes", input("max_wait_minutes"), 60);
-  if (maxWaitMinutes < quietMinutes) {
-    throw new Error(
-      `Input "max_wait_minutes" (${maxWaitMinutes}) must not be less than "quiet_minutes" (${quietMinutes}).`
-    );
-  }
-  const reviewersRaw = input("ai_reviewers").trim();
-  const aiReviewers = reviewersRaw === "" || reviewersRaw.toLowerCase() === "auto" ? "auto" : [...new Set(splitList(reviewersRaw).map(normalizeLogin))];
+  const reviewersRaw = input("ai_reviewers").trim().toLowerCase();
+  let aiReviewers;
+  if (reviewersRaw === "" || reviewersRaw === "auto") aiReviewers = "auto";
+  else if (reviewersRaw === "none") aiReviewers = [];
+  else aiReviewers = [...new Set(splitList(reviewersRaw).map(normalizeLogin))];
   const ignoreRaw = input("ignore_paths");
-  const ignorePaths = ignoreRaw.trim() === "" ? [] : splitList(ignoreRaw);
-  const prRaw = input("pr_number").trim();
-  let prNumber;
-  if (prRaw !== "") {
-    prNumber = Number(prRaw);
-    if (!Number.isInteger(prNumber) || prNumber <= 0) {
-      throw new Error(`Input "pr_number" must be a positive whole number, got "${prRaw}".`);
-    }
-  }
-  const results = input("results").trim();
+  const jobStatus = input("job_status").trim();
   return {
-    mode: modeRaw,
-    quietMinutes,
-    maxWaitMinutes,
     aiReviewers,
-    ignorePaths,
-    requestAiRereview: parseBool("request_ai_rereview", input("request_ai_rereview")),
-    statusContext: input("status_context").trim() || "turngate",
-    prNumber,
-    results: results === "" ? void 0 : results,
-    workflow: input("workflow").trim() || "ci.yml"
+    ignorePaths: ignoreRaw.trim() === "" ? [] : splitList(ignoreRaw),
+    jobStatus: jobStatus === "" ? void 0 : jobStatus
   };
 }
 
 // src/octokit.ts
 var COMPARE_FILE_LIMIT = 300;
+var RECENT_PRS = 10;
+var THREADS_QUERY = `query($owner: String!, $repo: String!, $n: Int!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $n) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved isOutdated path line originalLine
+          comments(first: 1) { nodes { author { login __typename } body url } }
+        }
+      }
+    }
+  }
+}`;
+var RECENT_QUERY = `query($owner: String!, $repo: String!, $count: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: MERGED, first: $count, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes { reviews(first: 50) { nodes { author { login __typename } } } }
+    }
+  }
+}`;
 function createApi(octokit, owner, repo) {
   const base = { owner, repo };
   return {
@@ -24726,36 +24720,56 @@ function createApi(octokit, owner, repo) {
         number: data.number,
         draft: data.draft ?? false,
         headSha: data.head.sha,
-        labels: data.labels.map((l) => l.name)
+        labels: data.labels.map((l) => l.name),
+        requestedBots: (data.requested_reviewers ?? []).filter((u) => u.type === "Bot").map((u) => u.login)
       };
     },
     async listReviews(n) {
       const reviews = await octokit.paginate(octokit.rest.pulls.listReviews, { ...base, pull_number: n, per_page: 100 });
       return reviews.map((r) => ({
-        id: r.id,
         login: r.user?.login ?? "",
         userType: r.user?.type ?? "User",
         commitId: r.commit_id ?? null,
-        state: r.state,
-        body: r.body ?? null
+        state: r.state
       }));
     },
-    async listReviewCommentReviewIds(n) {
-      const comments = await octokit.paginate(octokit.rest.pulls.listReviewComments, {
-        ...base,
-        pull_number: n,
-        per_page: 100
-      });
-      return comments.flatMap((c) => c.pull_request_review_id ? [c.pull_request_review_id] : []);
+    async listReviewThreads(n) {
+      const out = [];
+      let cursor = null;
+      do {
+        const page = await octokit.graphql(THREADS_QUERY, { ...base, n, cursor });
+        const threads = page.repository.pullRequest.reviewThreads;
+        for (const t of threads.nodes) {
+          const first = t.comments.nodes[0];
+          out.push({
+            isResolved: t.isResolved,
+            isOutdated: t.isOutdated,
+            path: t.path,
+            line: t.line ?? t.originalLine,
+            author: first?.author?.login ?? "",
+            body: first?.body ?? "",
+            url: first?.url ?? ""
+          });
+        }
+        cursor = threads.pageInfo.hasNextPage ? threads.pageInfo.endCursor : null;
+      } while (cursor);
+      return out;
+    },
+    async listRecentReviewerBots() {
+      const page = await octokit.graphql(RECENT_QUERY, { ...base, count: RECENT_PRS });
+      const bots = /* @__PURE__ */ new Set();
+      for (const pr of page.repository.pullRequests.nodes) {
+        for (const r of pr.reviews.nodes) if (r.author?.__typename === "Bot") bots.add(r.author.login);
+      }
+      return [...bots].sort();
+    },
+    async listCheckRuns(sha) {
+      const { data } = await octokit.rest.checks.listForRef({ ...base, ref: sha, per_page: 100 });
+      return data.check_runs.map((c) => ({ name: c.name, appSlug: c.app?.slug ?? "", status: c.status }));
     },
     async listPullCommitShas(n) {
       const commits = await octokit.paginate(octokit.rest.pulls.listCommits, { ...base, pull_number: n, per_page: 100 });
       return commits.map((c) => c.sha);
-    },
-    async getCommitDate(sha) {
-      const { data } = await octokit.rest.repos.getCommit({ ...base, ref: sha });
-      const date = data.commit.committer?.date ?? data.commit.author?.date;
-      return date ? new Date(date) : /* @__PURE__ */ new Date();
     },
     async getStatus(sha, context3) {
       const { data } = await octokit.rest.repos.listCommitStatusesForRef({ ...base, ref: sha, per_page: 100 });
@@ -24783,23 +24797,74 @@ function createApi(octokit, owner, repo) {
         target_url: targetUrl
       });
     },
-    async requestReviewers(n, reviewers) {
-      await octokit.rest.pulls.requestReviewers({ ...base, pull_number: n, reviewers });
+    async findComment(n, marker) {
+      const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 });
+      const match = comments.find((c) => c.body?.includes(marker));
+      return match ? { id: match.id, body: match.body ?? "", url: match.html_url } : void 0;
     },
-    async listOpenPulls() {
-      const pulls = await octokit.paginate(octokit.rest.pulls.list, { ...base, state: "open", per_page: 100 });
-      return pulls.map((p) => ({
-        number: p.number,
-        draft: p.draft ?? false,
-        headSha: p.head.sha,
-        headRef: p.head.ref,
-        fromFork: p.head.repo?.full_name !== `${owner}/${repo}`
-      }));
+    async createComment(n, body) {
+      const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body });
+      return { id: data.id, body: data.body ?? "", url: data.html_url };
     },
-    async dispatchWorkflow(workflow, ref, inputs) {
-      await octokit.rest.actions.createWorkflowDispatch({ ...base, workflow_id: workflow, ref, inputs });
+    async updateComment(id, body) {
+      await octokit.rest.issues.updateComment({ ...base, comment_id: id, body });
+    },
+    async removeLabel(n, label) {
+      await octokit.rest.issues.removeLabel({ ...base, issue_number: n, name: label });
+    },
+    async requestCopilotReview(n) {
+      await octokit.request("POST /repos/{owner}/{repo}/pulls/{pull_number}/copilot-code-review", { ...base, pull_number: n });
     }
   };
+}
+
+// src/comment.ts
+var COMMENT_MARKER = "<!-- turngate -->";
+function shortSha(sha) {
+  return sha.slice(0, 7);
+}
+function waitingComment(decision, headSha) {
+  const lines = [COMMENT_MARKER, "### \u23F8 TurnGate: full CI is waiting", ""];
+  lines.push(`The AI review round on \`${shortSha(headSha)}\` is not finished yet.`, "");
+  if (decision.open.length > 0) {
+    lines.push(`**${decision.open.length} AI comment${decision.open.length === 1 ? " is" : "s are"} still open:**`, "");
+    for (const c of decision.open) {
+      const where = c.line === null ? c.path : `${c.path}:${c.line}`;
+      lines.push(`- [ ] [\`${where}\`](${c.url}) **${c.author}**: ${c.summary}`);
+    }
+    lines.push("");
+  }
+  if (decision.waitingFor.length > 0) {
+    lines.push(`**Waiting for ${decision.waitingFor.join(", ")} to review the latest commit.**`, "");
+  }
+  lines.push("**What to do:**", "");
+  if (decision.open.length > 0) {
+    lines.push(
+      "1. Fix a comment and push. A comment counts as fixed once the code under it changes.",
+      `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, add the label \`${RUN_LABEL}\`.`
+    );
+  } else {
+    lines.push("1. Nothing. Full CI starts by itself once the review arrives.", "2. If the reviewer does not review new pushes by itself, re-request its review.");
+  }
+  lines.push(`3. Need full CI now anyway? Add the label \`${RUN_LABEL}\`.`, "");
+  lines.push("Full CI runs by itself once every AI reviewer has reviewed the latest commit and no AI comments are open.");
+  return lines.join("\n");
+}
+function runningComment(headSha, reason) {
+  return [COMMENT_MARKER, "### \u25B6 TurnGate: full CI is running", "", `On \`${shortSha(headSha)}\`. ${reason}`].join("\n");
+}
+function finalComment(headSha, state) {
+  const title = {
+    success: "### \u2705 TurnGate: full CI passed",
+    failure: "### \u274C TurnGate: full CI failed",
+    cancelled: "### \u23F9 TurnGate: full CI was cancelled"
+  }[state];
+  const next = {
+    success: "Ready to merge as far as CI is concerned.",
+    failure: "Fix the failure and push. Full CI runs again once the review round is over.",
+    cancelled: `Push again or add the label \`${RUN_LABEL}\` to run it again.`
+  }[state];
+  return [COMMENT_MARKER, title, "", `On \`${shortSha(headSha)}\`. ${next}`].join("\n");
 }
 
 // src/glob.ts
@@ -24831,124 +24896,118 @@ function globToRegExp(pattern) {
       re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  const result = new RegExp(`^${re}$`);
-  cache.set(pattern, result);
-  return result;
+  const result2 = new RegExp(`^${re}$`);
+  cache.set(pattern, result2);
+  return result2;
 }
 function matchesAny(path, patterns) {
   return patterns.some((pattern) => globToRegExp(pattern).test(path));
 }
 
 // src/decide.ts
-var RUN_LABEL = "turngate:run";
+var RUNNING_PHRASE = "running full CI";
 var ALIASES = {
   "copilot-pull-request-reviewer": ["copilot"],
   copilot: ["copilot-pull-request-reviewer"]
 };
+function normalizeSignal(name) {
+  return normalizeLogin(name).replace(/\s+/g, "");
+}
 function sameReviewer(configured, actual) {
-  if (configured === actual) return true;
-  return (ALIASES[configured] ?? []).includes(actual);
+  const a = normalizeSignal(configured);
+  const b = normalizeSignal(actual);
+  if (a === b) return true;
+  if ((ALIASES[a] ?? []).includes(b)) return true;
+  return Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a));
 }
-function minutes(ms) {
-  const m = Math.floor(ms / 6e4);
-  return m === 1 ? "1 min" : `${m} min`;
-}
-function expectedReviewers(config, reviews) {
+var NOT_AI_REVIEWERS = ["github-actions", "dependabot"];
+function expectedReviewers(config, facts) {
   if (config.aiReviewers !== "auto") return config.aiReviewers;
-  return [...new Set(reviews.filter((r) => r.isBot).map((r) => r.reviewer))].sort();
+  const found = [];
+  for (const name of [...facts.reviews.filter((r) => r.isBot).map((r) => r.reviewer), ...facts.knownBots]) {
+    if (NOT_AI_REVIEWERS.includes(normalizeSignal(name))) continue;
+    if (!found.some((f) => sameReviewer(f, name))) found.push(normalizeSignal(name));
+  }
+  return found.sort();
+}
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+function result(run, state, reason, extra = {}) {
+  return { run, state, reason, waitingFor: [], open: [], ...extra };
 }
 function decide(facts, config) {
   if (!facts.isPullRequest) {
-    return { run: true, state: "pending", reason: "Not a pull request: running full CI." };
-  }
-  if (facts.event === "workflow_dispatch") {
-    return { run: true, state: "pending", reason: "Started manually: running full CI." };
+    return result(true, "pending", `Not a pull request: ${RUNNING_PHRASE}.`);
   }
   if (facts.labels.includes(RUN_LABEL)) {
-    return { run: true, state: "pending", reason: `Label "${RUN_LABEL}" is set: running full CI.` };
+    return result(true, "pending", `Label "${RUN_LABEL}" added: ${RUNNING_PHRASE}.`);
+  }
+  if (facts.alreadyRunning) {
+    return result(false, "none", "Full CI is already running for this commit.");
   }
   if (facts.draft) {
-    return { run: false, state: "pending", reason: "Draft PR: full CI runs when it is marked ready for review." };
+    return result(false, "pending", "Draft PR: full CI runs once it is marked ready for review.");
   }
   if (facts.changedSinceLastPass !== null) {
     const relevant = facts.changedSinceLastPass.filter((f) => !matchesAny(f, config.ignorePaths));
     if (relevant.length === 0) {
-      return {
-        run: false,
-        state: "success",
-        reason: facts.changedSinceLastPass.length === 0 ? "This commit already passed full CI." : "Same code already passed: only ignored files changed."
-      };
+      return result(
+        false,
+        "success",
+        facts.changedSinceLastPass.length === 0 ? "This commit already passed full CI." : "Same code already passed full CI: only ignored files changed."
+      );
     }
   }
-  if (facts.event === "pull_request" && facts.action === "ready_for_review") {
-    return { run: true, state: "pending", reason: "Marked ready for review: running full CI." };
+  const expected = expectedReviewers(config, facts);
+  if (expected.length === 0) {
+    return result(true, "pending", `No AI reviewers to wait for: ${RUNNING_PHRASE}.`);
   }
-  const quietMs = Math.max(0, facts.now.getTime() - facts.lastPushAt.getTime());
-  const quietEnough = quietMs >= config.quietMinutes * 6e4;
-  if (quietMs >= config.maxWaitMinutes * 6e4) {
-    return {
-      run: true,
-      state: "pending",
-      reason: `No pushes for ${minutes(quietMs)} (max wait reached): running full CI.`
-    };
+  const open2 = facts.openComments.filter((c) => expected.some((e) => sameReviewer(e, c.author)));
+  const waitingFor = expected.filter((e) => !facts.doneSignals.some((d) => sameReviewer(e, d)));
+  if (open2.length > 0 || waitingFor.length > 0) {
+    const parts = [];
+    if (open2.length > 0) parts.push(`${plural(open2.length, "AI comment")} open`);
+    if (waitingFor.length > 0) parts.push(`waiting for ${waitingFor.join(", ")} to review the latest commit`);
+    const text = parts.join(", ");
+    return result(false, "pending", `${text.charAt(0).toUpperCase()}${text.slice(1)}.`, { waitingFor, open: open2 });
   }
-  const expected = expectedReviewers(config, facts.reviews);
-  if (expected.length > 0) {
-    const onHead = facts.reviews.filter((r) => r.commitId === facts.headSha);
-    const missing = expected.filter((e) => !onHead.some((r) => sameReviewer(e, r.reviewer)));
-    if (missing.length > 0) {
-      return {
-        run: false,
-        state: "pending",
-        reason: `Waiting for ${missing.join(", ")} to review the latest commit.`
-      };
-    }
-    const expectedOnHead = onHead.filter((r) => expected.some((e) => sameReviewer(e, r.reviewer)));
-    const clean = expectedOnHead.every(
-      (r) => r.commentCount === 0 && r.state !== "CHANGES_REQUESTED" && (r.state === "APPROVED" || !r.hasBody)
-    );
-    if (clean) {
-      return {
-        run: true,
-        state: "pending",
-        reason: "Review round finished with no new comments: running full CI."
-      };
-    }
-    if (quietEnough) {
-      return {
-        run: true,
-        state: "pending",
-        reason: `Reviewers done and no pushes for ${minutes(quietMs)}: running full CI.`
-      };
-    }
-    return {
-      run: false,
-      state: "pending",
-      reason: `Reviewers left comments. Waiting for fixes, or ${config.quietMinutes} min with no pushes.`
-    };
-  }
-  if (quietEnough) {
-    return { run: true, state: "pending", reason: `No pushes for ${minutes(quietMs)}: running full CI.` };
-  }
-  return {
-    run: false,
-    state: "pending",
-    reason: `Waiting for ${config.quietMinutes} min with no pushes (last push ${minutes(quietMs)} ago).`
-  };
+  return result(true, "pending", `Review round finished, no AI comments open: ${RUNNING_PHRASE}.`);
 }
 
 // src/github.ts
 var MAX_COMMITS_TO_SCAN = 20;
-function toReviews(raw, commentReviewIds) {
-  const counts = /* @__PURE__ */ new Map();
-  for (const id of commentReviewIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+function toReviews(raw) {
   return raw.filter((r) => r.commitId !== null && r.state !== "PENDING" && r.state !== "DISMISSED").map((r) => ({
     reviewer: normalizeLogin(r.login),
     isBot: r.userType === "Bot",
     commitId: r.commitId,
-    state: r.state,
-    commentCount: counts.get(r.id) ?? 0,
-    hasBody: (r.body ?? "").trim().length > 0
+    state: r.state
+  }));
+}
+function collectDoneSignals(headSha, reviews, checkRuns) {
+  const out = /* @__PURE__ */ new Set();
+  for (const r of reviews) if (r.commitId === headSha) out.add(r.reviewer);
+  for (const c of checkRuns) {
+    if (c.status !== "completed") continue;
+    out.add(normalizeSignal(c.appSlug));
+    out.add(normalizeSignal(c.name));
+  }
+  out.delete("");
+  return [...out].sort();
+}
+function summarize(body, max = 100) {
+  const text = body.replace(/<!--[\s\S]*?-->/g, "").replace(/<details>[\s\S]*?<\/details>/g, "").replace(/<[^>]+>/g, "");
+  const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
+  return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
+}
+function openComments(threads) {
+  return threads.filter((t) => !t.isResolved && !t.isOutdated).map((t) => ({
+    author: normalizeLogin(t.author),
+    path: t.path,
+    line: t.line,
+    url: t.url,
+    summary: summarize(t.body)
   }));
 }
 async function changedSinceLastPass(api, prNumber, headSha, context3) {
@@ -24966,189 +25025,154 @@ async function changedSinceLastPass(api, prNumber, headSha, context3) {
 }
 
 // src/report.ts
-function summarizeResults(json, gateJob = "gate") {
-  let needs;
-  try {
-    needs = JSON.parse(json);
-  } catch {
-    throw new Error('Input "results" must be the JSON from ${{ toJSON(needs) }}.');
+function summarizeJobStatus(status) {
+  switch (status.trim().toLowerCase()) {
+    case "success":
+      return { final: "success", state: "success", description: "Full CI passed." };
+    case "failure":
+      return { final: "failure", state: "failure", description: "Full CI failed." };
+    case "cancelled":
+      return { final: "cancelled", state: "pending", description: "Full CI was cancelled. Push again or add turngate:run." };
+    default:
+      throw new Error(`Input "job_status" must be the value of \${{ job.status }}, got "${status}".`);
   }
-  if (typeof needs !== "object" || needs === null || Array.isArray(needs)) {
-    throw new Error('Input "results" must be the JSON from ${{ toJSON(needs) }}.');
-  }
-  const gate = needs[gateJob];
-  if (!gate) {
-    throw new Error(`The report job must list "${gateJob}" in its needs.`);
-  }
-  if (gate.result !== "success") {
-    return { post: true, state: "failure", description: `The "${gateJob}" job did not succeed.` };
-  }
-  if (gate.outputs?.run !== "true") {
-    return { post: false, reason: "The gate did not start full CI this time, so its status stands." };
-  }
-  const others = Object.entries(needs).filter(([name]) => name !== gateJob);
-  const cancelled = others.filter(([, j]) => j.result === "cancelled").map(([n]) => n);
-  if (cancelled.length > 0) {
-    return { post: false, reason: `Cancelled jobs (${cancelled.join(", ")}): a newer run will report.` };
-  }
-  const failed = others.filter(([, j]) => j.result === "failure").map(([n]) => n);
-  if (failed.length > 0) {
-    return { post: true, state: "failure", description: `Full CI failed: ${failed.join(", ")}.` };
-  }
-  return { post: true, state: "success", description: "Full CI passed." };
 }
 
 // src/run.ts
-var COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]";
-async function safeSetStatus(api, log, ...args) {
+async function attempt(log, what, fn) {
   try {
-    await api.setStatus(...args);
+    await fn();
   } catch (err) {
-    log.warning(`Could not post the "${args[2]}" status: ${err.message}`);
+    log.warning(`Could not ${what}: ${err.message}`);
   }
 }
-async function gatherFacts(api, ctx, prNumber, config, now) {
+async function optional(log, what, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    log.warning(`Could not read ${what} (${err.message}); continuing without it.`);
+    return [];
+  }
+}
+async function gatherFacts(api, prNumber, config, log) {
   const pull = await api.getPull(prNumber);
-  const [rawReviews, commentIds, lastPushAt, changed] = await Promise.all([
+  const [rawReviews, threads, recentBots, checkRuns, changed, current] = await Promise.all([
     api.listReviews(prNumber),
-    api.listReviewCommentReviewIds(prNumber),
-    api.getCommitDate(pull.headSha),
-    changedSinceLastPass(api, prNumber, pull.headSha, config.statusContext)
+    api.listReviewThreads(prNumber),
+    config.aiReviewers === "auto" ? optional(log, "recent PR reviewers", () => api.listRecentReviewerBots()) : Promise.resolve([]),
+    optional(log, 'check runs (add "checks: read")', () => api.listCheckRuns(pull.headSha)),
+    changedSinceLastPass(api, prNumber, pull.headSha, STATUS_CONTEXT),
+    api.getStatus(pull.headSha, STATUS_CONTEXT)
   ]);
+  const reviews = toReviews(rawReviews);
   return {
-    event: ctx.eventName,
-    action: ctx.action,
     isPullRequest: true,
     draft: pull.draft,
     headSha: pull.headSha,
-    lastPushAt,
-    now,
-    reviews: toReviews(rawReviews, commentIds),
     labels: pull.labels,
+    reviews,
+    knownBots: [...pull.requestedBots, ...recentBots],
+    requestedBots: pull.requestedBots,
+    doneSignals: collectDoneSignals(pull.headSha, reviews, checkRuns),
+    openComments: openComments(threads),
+    alreadyRunning: current?.state === "pending" && current.description.includes(RUNNING_PHRASE),
     changedSinceLastPass: changed
   };
 }
-async function runGate(api, ctx, config, log, now = /* @__PURE__ */ new Date()) {
-  const prNumber = config.prNumber ?? ctx.prNumber;
-  if (prNumber === void 0) {
-    const decision2 = decide(
-      {
-        event: ctx.eventName,
-        action: ctx.action,
-        isPullRequest: false,
-        draft: false,
-        headSha: ctx.sha,
-        lastPushAt: now,
-        now,
-        reviews: [],
-        labels: [],
-        changedSinceLastPass: null
-      },
-      config
-    );
-    log.info(decision2.reason);
-    await safeSetStatus(api, log, ctx.sha, "pending", config.statusContext, decision2.reason, ctx.runUrl);
-    return { run: decision2.run, reason: decision2.reason };
+async function upsertComment(api, prNumber, body, createIfMissing) {
+  const existing = await api.findComment(prNumber, COMMENT_MARKER);
+  if (existing) {
+    if (existing.body !== body) await api.updateComment(existing.id, body);
+    return existing.url;
   }
-  const facts = await gatherFacts(api, ctx, prNumber, config, now);
+  if (!createIfMissing) return void 0;
+  return (await api.createComment(prNumber, body)).url;
+}
+async function runGate(api, ctx, config, log) {
+  if (ctx.prNumber === void 0) {
+    const reason = `Not a pull request: ${RUNNING_PHRASE}.`;
+    log.info(reason);
+    await attempt(
+      log,
+      `post the "${STATUS_CONTEXT}" status`,
+      () => api.setStatus(ctx.sha, "pending", STATUS_CONTEXT, reason, ctx.runUrl)
+    );
+    return { run: true, reason, open: [] };
+  }
+  const prNumber = ctx.prNumber;
+  const facts = await gatherFacts(api, prNumber, config, log);
   const decision = decide(facts, config);
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`);
-  await safeSetStatus(api, log, facts.headSha, decision.state, config.statusContext, decision.reason, ctx.runUrl);
-  if (decision.run && config.requestAiRereview) {
-    const copilotDone = facts.reviews.some(
-      (r) => (r.reviewer === "copilot" || r.reviewer === "copilot-pull-request-reviewer") && r.commitId === facts.headSha
-    );
-    const wanted = expectedReviewers(config, facts.reviews);
-    const copilotWanted = config.aiReviewers === "auto" || wanted.some((w) => w.startsWith("copilot"));
-    if (!copilotDone && copilotWanted) {
-      try {
-        await api.requestReviewers(prNumber, [COPILOT_REVIEWER]);
-        log.info("Requested one Copilot re-review for this round.");
-      } catch (err) {
-        log.warning(`Could not request a Copilot re-review: ${err.message}`);
-      }
-    }
+  if (decision.state === "none") return { run: false, reason: decision.reason, open: [] };
+  let commentUrl;
+  await attempt(log, "update the TurnGate PR comment", async () => {
+    const body = decision.run ? runningComment(facts.headSha, decision.reason) : decision.state === "success" ? finalComment(facts.headSha, "success") : waitingComment(decision, facts.headSha);
+    commentUrl = await upsertComment(api, prNumber, body, !decision.run && decision.state === "pending");
+  });
+  const description = decision.run || decision.state === "success" ? decision.reason : `${decision.reason} See the TurnGate comment.`;
+  await attempt(
+    log,
+    `post the "${STATUS_CONTEXT}" status`,
+    () => api.setStatus(facts.headSha, decision.state, STATUS_CONTEXT, description, commentUrl ?? ctx.runUrl)
+  );
+  if (decision.run && facts.labels.includes(RUN_LABEL)) {
+    await attempt(log, `remove the "${RUN_LABEL}" label`, () => api.removeLabel(prNumber, RUN_LABEL));
   }
-  return { run: decision.run, reason: decision.reason };
+  const copilotMissing = decision.waitingFor.some((w) => sameReviewer("copilot", w));
+  const copilotRequested = facts.requestedBots.some((b) => sameReviewer("copilot", b));
+  if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
+    await attempt(log, "request a Copilot review", () => api.requestCopilotReview(prNumber));
+  }
+  return { run: decision.run, reason: decision.reason, open: decision.open };
 }
-async function runReport(api, ctx, config, log) {
-  if (!config.results) {
-    throw new Error('Report mode needs the "results" input: results: ${{ toJSON(needs) }}');
-  }
-  const outcome = summarizeResults(config.results);
-  if (!outcome.post) {
-    log.info(outcome.reason);
+async function runReport(api, ctx, config, log, gateRan) {
+  if (!gateRan) {
+    log.info("TurnGate did not start full CI in this job, so its status stands.");
     return;
   }
-  const prNumber = config.prNumber ?? ctx.prNumber;
-  const sha = prNumber === void 0 ? ctx.sha : (await api.getPull(prNumber)).headSha;
+  const outcome = summarizeJobStatus(config.jobStatus ?? "");
+  const sha = ctx.prNumber === void 0 ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha;
   log.info(`${outcome.state}: ${outcome.description}`);
-  await safeSetStatus(api, log, sha, outcome.state, config.statusContext, outcome.description, ctx.runUrl);
-}
-var RUNNING_PHRASE = "running full CI";
-var MAX_PRS_PER_SWEEP = 30;
-async function runSweep(api, config, log, now = /* @__PURE__ */ new Date()) {
-  const pulls = (await api.listOpenPulls()).filter((p) => !p.draft && !p.fromFork).slice(0, MAX_PRS_PER_SWEEP);
-  const started = [];
-  for (const pull of pulls) {
-    const status = await api.getStatus(pull.headSha, config.statusContext);
-    if (!status) {
-      log.info(`PR #${pull.number}: no ${config.statusContext} status yet, skipping.`);
-      continue;
-    }
-    if (status.state !== "pending" || status.description.includes(RUNNING_PHRASE)) {
-      log.info(`PR #${pull.number}: ${status.state}, ${status.description} Nothing to do.`);
-      continue;
-    }
-    const facts = await gatherFacts(api, { eventName: "schedule", sha: pull.headSha }, pull.number, config, now);
-    const decision = decide(facts, config);
-    if (!decision.run) {
-      log.info(`PR #${pull.number}: ${decision.reason}`);
-      continue;
-    }
-    try {
-      await api.dispatchWorkflow(config.workflow, pull.headRef, { pr: String(pull.number) });
-      started.push(pull.number);
-      log.info(`PR #${pull.number}: ${decision.reason} Started ${config.workflow}.`);
-    } catch (err) {
-      log.warning(`PR #${pull.number}: could not start ${config.workflow}: ${err.message}`);
-    }
+  let commentUrl;
+  if (ctx.prNumber !== void 0) {
+    const prNumber = ctx.prNumber;
+    await attempt(log, "update the TurnGate PR comment", async () => {
+      commentUrl = await upsertComment(api, prNumber, finalComment(sha, outcome.final), false);
+    });
   }
-  return { started, checked: pulls.length };
+  await attempt(
+    log,
+    `post the "${STATUS_CONTEXT}" status`,
+    () => api.setStatus(sha, outcome.state, STATUS_CONTEXT, outcome.description, commentUrl ?? ctx.runUrl)
+  );
 }
 
 // src/main.ts
+var RAN_VARIABLE = "TURNGATE_RAN";
 async function main() {
   try {
     const config = parseConfig((name) => getInput(name));
     const token = getInput("token", { required: true });
     const ctx = context2;
     const api = createApi(getOctokit(token), ctx.repo.owner, ctx.repo.repo);
-    const payloadPr = ctx.payload.pull_request;
-    const inputs = ctx.payload.inputs;
-    const dispatchedPr = Number(inputs?.pr);
+    const pr = ctx.payload.pull_request;
     const eventContext = {
       eventName: ctx.eventName,
-      action: typeof ctx.payload.action === "string" ? ctx.payload.action : void 0,
-      prNumber: payloadPr?.number ?? (Number.isInteger(dispatchedPr) && dispatchedPr > 0 ? dispatchedPr : void 0),
+      prNumber: pr?.number,
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`
     };
     const log = { info, warning };
-    if (config.mode === "sweep") {
-      const result2 = await runSweep(api, config, log);
-      setOutput("started", result2.started.join(","));
-      info(`Checked ${result2.checked} PRs, started CI for ${result2.started.length}.`);
+    if (config.jobStatus !== void 0) {
+      await runReport(api, eventContext, config, log, process.env[RAN_VARIABLE] !== "false");
       return;
     }
-    if (config.mode === "report") {
-      await runReport(api, eventContext, config, log);
-      return;
-    }
-    const result = await runGate(api, eventContext, config, log);
-    setOutput("run", result.run ? "true" : "false");
-    setOutput("reason", result.reason);
-    await summary.addHeading("TurnGate", 3).addRaw(result.reason).write();
+    const result2 = await runGate(api, eventContext, config, log);
+    exportVariable(RAN_VARIABLE, result2.run ? "true" : "false");
+    setOutput("run", result2.run ? "true" : "false");
+    setOutput("reason", result2.reason);
+    setOutput("open_comments", JSON.stringify(result2.open));
+    await summary.addHeading("TurnGate", 3).addRaw(result2.reason).write();
   } catch (err) {
     setFailed(err instanceof Error ? err.message : String(err));
   }

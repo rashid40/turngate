@@ -17,10 +17,11 @@ shows to everyone using the action.
 
 - It never checks out, builds or runs code from the pull request.
 - It never puts PR text (titles, bodies, comments) into shell commands.
-- It only calls the GitHub REST API with the token you give it, and needs
-  just `contents: read`, `pull-requests: read` and `statuses: write`
-  (plus `pull-requests: write` if you turn on `request_ai_rereview`, and
-  `actions: write` for the optional sweep mode).
+- It only calls the GitHub API with the token you give it, and needs just
+  `contents: read`, `pull-requests: write` (for its one PR comment and to
+  remove the `turngate:run` label), `statuses: write` and `checks: read`.
+- PR comment text it quotes is shortened to one line and stays inside
+  Markdown; it is never run.
 - It has two runtime dependencies, both from the official GitHub Actions toolkit.
 - Use it from `pull_request` workflows. Do not use it with `pull_request_target`.
 

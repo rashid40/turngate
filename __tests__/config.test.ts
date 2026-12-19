@@ -1,78 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeLogin, parseConfig, splitList } from '../src/config.js'
 
-const reader = (values: Record<string, string>) => (name: string) => values[name] ?? ''
+const read = (values: Record<string, string>) => (name: string) => values[name] ?? ''
 
 describe('parseConfig', () => {
-  it('uses defaults when inputs are empty', () => {
-    expect(parseConfig(reader({}))).toEqual({
-      mode: 'gate',
-      quietMinutes: 10,
-      maxWaitMinutes: 60,
-      aiReviewers: 'auto',
-      ignorePaths: [],
-      requestAiRereview: false,
-      statusContext: 'turngate',
-      prNumber: undefined,
-      results: undefined,
-      workflow: '',
-      jobStatus: undefined,
-    })
+  it('uses defaults for empty inputs', () => {
+    expect(parseConfig(read({}))).toEqual({ aiReviewers: 'auto', ignorePaths: [], jobStatus: undefined })
   })
 
-  it('parses every input', () => {
-    const c = parseConfig(
-      reader({
-        mode: 'Report',
-        quiet_minutes: '5',
-        max_wait_minutes: '30',
-        ai_reviewers: 'CodeRabbitAI[bot], copilot-pull-request-reviewer\ncoderabbitai',
-        ignore_paths: '*.md\ndocs/**',
-        request_ai_rereview: 'TRUE',
-        status_context: 'ci/turngate',
-        pr_number: '42',
-        results: '{}',
-        workflow: 'build.yml',
-        job_status: 'success',
-      }),
-    )
-    expect(c).toEqual({
-      mode: 'report',
-      quietMinutes: 5,
-      maxWaitMinutes: 30,
-      aiReviewers: ['coderabbitai', 'copilot-pull-request-reviewer'],
-      ignorePaths: ['*.md', 'docs/**'],
-      requestAiRereview: true,
-      statusContext: 'ci/turngate',
-      prNumber: 42,
-      results: '{}',
-      workflow: 'build.yml',
-      jobStatus: 'success',
-    })
+  it('parses reviewers, de-duplicates and normalizes them', () => {
+    const c = parseConfig(read({ ai_reviewers: 'CodeRabbitAI[bot], coderabbitai\ncopilot' }))
+    expect(c.aiReviewers).toEqual(['coderabbitai', 'copilot'])
   })
 
-  it('accepts sweep mode', () => {
-    expect(parseConfig(reader({ mode: 'sweep' })).mode).toBe('sweep')
+  it('accepts "auto" and "none" in any case', () => {
+    expect(parseConfig(read({ ai_reviewers: 'AUTO' })).aiReviewers).toBe('auto')
+    expect(parseConfig(read({ ai_reviewers: ' None ' })).aiReviewers).toEqual([])
   })
 
-  it.each([
-    [{ mode: 'nope' }, /mode/],
-    [{ quiet_minutes: 'ten' }, /quiet_minutes/],
-    [{ quiet_minutes: '-1' }, /quiet_minutes/],
-    [{ quiet_minutes: '20', max_wait_minutes: '10' }, /max_wait_minutes/],
-    [{ request_ai_rereview: 'yes' }, /request_ai_rereview/],
-    [{ pr_number: '1.5' }, /pr_number/],
-    [{ pr_number: '0' }, /pr_number/],
-  ])('rejects bad input %o', (values, message) => {
-    expect(() => parseConfig(reader(values))).toThrow(message)
+  it('reads ignore paths and job status', () => {
+    const c = parseConfig(read({ ignore_paths: '*.md\n docs/** ', job_status: ' success ' }))
+    expect(c.ignorePaths).toEqual(['*.md', 'docs/**'])
+    expect(c.jobStatus).toBe('success')
   })
 })
 
 describe('helpers', () => {
-  it('splitList handles commas, newlines and blanks', () => {
-    expect(splitList(' a, b\n\n c ,')).toEqual(['a', 'b', 'c'])
+  it('splitList drops blanks', () => {
+    expect(splitList(' a, ,b\n\nc ')).toEqual(['a', 'b', 'c'])
   })
-
   it('normalizeLogin strips [bot] and lowercases', () => {
     expect(normalizeLogin(' Copilot[bot] ')).toBe('copilot')
   })

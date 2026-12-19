@@ -15,10 +15,11 @@ npm run all        # lint, typecheck, tests, build
 | Path | What it is |
 |---|---|
 | `src/decide.ts` | The decision rule. Pure function, no I/O. Most changes start here. |
-| `src/run.ts` | Gathers facts from GitHub, calls `decide`, posts the status. |
+| `src/run.ts` | Gathers facts from GitHub, calls `decide`, posts the status and the PR comment. |
 | `src/github.ts` | The small GitHub API interface and helpers. |
 | `src/octokit.ts` | The real implementation of that interface. |
-| `src/report.ts` | Report mode: turns `toJSON(needs)` into the final status. |
+| `src/comment.ts` | The single PR comment TurnGate keeps up to date. |
+| `src/report.ts` | Report step: turns `job.status` into the final status. |
 | `dist/` | The bundled action. **Rebuild and commit it** with `npm run build`. |
 
 ## Rules

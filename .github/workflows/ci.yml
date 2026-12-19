@@ -50,7 +50,7 @@ jobs:
           fi
 
   # Runs the action from this branch against this PR, so every change is
-  # exercised end to end. Quiet and max wait are 0 so it never holds CI here.
+  # exercised end to end. ai_reviewers "none" so it never holds CI here.
   self-test:
     name: Self-test (gate + report)
     if: github.event_name == 'pull_request'
@@ -58,8 +58,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       statuses: write
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,18 +68,17 @@ jobs:
       - id: gate
         uses: ./
         with:
-          quiet_minutes: "0"
-          max_wait_minutes: "0"
-          status_context: turngate/self-test
+          ai_reviewers: none
       - name: Check the gate output
         env:
           RUN: ${{ steps.gate.outputs.run }}
           REASON: ${{ steps.gate.outputs.reason }}
+          OPEN: ${{ steps.gate.outputs.open_comments }}
         run: |
-          echo "run=$RUN reason=$REASON"
+          echo "run=$RUN reason=$REASON open=$OPEN"
           test -n "$REASON"
+          test "$OPEN" = "[]"
       - uses: ./
+        if: always()
         with:
-          mode: report
-          status_context: turngate/self-test
-          results: '{"gate":{"result":"success","outputs":{"run":"${{ steps.gate.outputs.run }}"}},"self-test":{"result":"success"}}'
+          job_status: ${{ job.status }}

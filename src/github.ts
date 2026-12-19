@@ -1,43 +1,59 @@
 import { normalizeLogin } from './config.js'
-import { normalizeSignal, type Review } from './decide.js'
+import { normalizeSignal, type OpenComment, type Review } from './decide.js'
 
 /**
- * The small slice of the GitHub REST API that TurnGate uses.
+ * The small slice of the GitHub API that TurnGate uses.
  * Kept as an interface so the logic can be tested with a fake.
  */
 export interface GitHubApi {
   getPull(n: number): Promise<PullInfo>
   listReviews(n: number): Promise<RawReview[]>
-  /** Inline review comments on the PR. */
-  listReviewComments(n: number): Promise<RawReviewComment[]>
-  /** Conversation comments on the PR. */
-  listIssueComments(n: number): Promise<RawIssueComment[]>
+  /** Review conversations on the PR, with their resolved and outdated state. */
+  listReviewThreads(n: number): Promise<RawThread[]>
+  /** Logins of bots that reviewed the repo's most recently merged PRs. */
+  listRecentReviewerBots(): Promise<string[]>
   /** Check runs on a commit. */
   listCheckRuns(sha: string): Promise<RawCheckRun[]>
-  /** Latest status per context on a commit. */
-  listStatuses(sha: string): Promise<RawStatus[]>
   /** PR commit SHAs, oldest first. */
   listPullCommitShas(n: number): Promise<string[]>
-  getCommitDate(sha: string): Promise<Date>
-  /** Latest state and description of our status context on a commit, or undefined. */
+  /** Latest state and description of a status context on a commit, or undefined. */
   getStatus(sha: string, context: string): Promise<StatusInfo | undefined>
   /** Files changed between two commits, or null if the list is incomplete. */
   compareFiles(base: string, head: string): Promise<string[] | null>
   setStatus(sha: string, state: 'pending' | 'success' | 'failure', context: string, description: string, targetUrl?: string): Promise<void>
-  requestReviewers(n: number, reviewers: string[]): Promise<void>
-  listOpenPulls(): Promise<OpenPull[]>
-  dispatchWorkflow(workflow: string, ref: string, inputs: Record<string, string>): Promise<void>
+  /** The PR comment whose body contains the marker, if any. */
+  findComment(n: number, marker: string): Promise<PrComment | undefined>
+  createComment(n: number, body: string): Promise<PrComment>
+  updateComment(id: number, body: string): Promise<void>
+  removeLabel(n: number, label: string): Promise<void>
+  requestCopilotReview(n: number): Promise<void>
 }
 
-export interface RawReviewComment {
-  login: string
-  commitId: string | null
+export interface PullInfo {
+  number: number
+  draft: boolean
+  headSha: string
+  labels: string[]
+  /** Logins of bots currently requested as reviewers, e.g. "Copilot". */
+  requestedBots: string[]
 }
 
-export interface RawIssueComment {
+export interface RawReview {
   login: string
   userType: string
-  createdAt: Date
+  commitId: string | null
+  state: string
+}
+
+export interface RawThread {
+  isResolved: boolean
+  isOutdated: boolean
+  path: string
+  line: number | null
+  /** The first comment of the conversation. */
+  author: string
+  body: string
+  url: string
 }
 
 export interface RawCheckRun {
@@ -46,40 +62,15 @@ export interface RawCheckRun {
   status: string
 }
 
-export interface RawStatus {
-  context: string
-  state: string
-}
-
 export interface StatusInfo {
   state: string
   description: string
 }
 
-export interface OpenPull {
-  number: number
-  draft: boolean
-  headSha: string
-  headRef: string
-  /** True when the PR comes from a fork; the sweep can't start CI on those. */
-  fromFork: boolean
-}
-
-export interface PullInfo {
-  number: number
-  draft: boolean
-  headSha: string
-  headRef: string
-  labels: string[]
-}
-
-export interface RawReview {
+export interface PrComment {
   id: number
-  login: string
-  userType: string
-  commitId: string | null
-  state: string
-  body: string | null
+  body: string
+  url: string
 }
 
 /** How many recent PR commits to search for the last passing one. */
@@ -96,38 +87,46 @@ export function toReviews(raw: readonly RawReview[]): Review[] {
     }))
 }
 
-export interface SignalSources {
-  headSha: string
-  lastPushAt: Date
-  ownContext: string
-  reviews: readonly Review[]
-  checkRuns: readonly RawCheckRun[]
-  statuses: readonly RawStatus[]
-  issueComments: readonly RawIssueComment[]
-}
-
 /** Everyone who signalled "done" on the head commit, normalized and de-duplicated. */
-export function collectDoneSignals(src: SignalSources): string[] {
+export function collectDoneSignals(headSha: string, reviews: readonly Review[], checkRuns: readonly RawCheckRun[]): string[] {
   const out = new Set<string>()
-  for (const r of src.reviews) if (r.commitId === src.headSha) out.add(r.reviewer)
-  for (const c of src.checkRuns) {
+  for (const r of reviews) if (r.commitId === headSha) out.add(r.reviewer)
+  for (const c of checkRuns) {
     if (c.status !== 'completed') continue
     out.add(normalizeSignal(c.appSlug))
     out.add(normalizeSignal(c.name))
-  }
-  for (const st of src.statuses) {
-    if (st.state === 'pending' || st.context === src.ownContext) continue
-    out.add(normalizeSignal(st.context))
-  }
-  for (const c of src.issueComments) {
-    if (c.userType === 'Bot' && c.createdAt.getTime() >= src.lastPushAt.getTime()) out.add(normalizeSignal(c.login))
   }
   out.delete('')
   return [...out].sort()
 }
 
-export function inlineCommentAuthorsOnHead(comments: readonly RawReviewComment[], headSha: string): string[] {
-  return comments.filter((c) => c.commitId === headSha).map((c) => normalizeSignal(c.login))
+/** Shortest useful one-line summary of a review comment. */
+export function summarize(body: string, max = 100): string {
+  const text = body
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<details>[\s\S]*?<\/details>/g, '')
+    .replace(/<[^>]+>/g, '')
+  const line =
+    text
+      .split('\n')
+      // Skip italic tag lines such as CodeRabbit's "_⚠️ Potential issue_".
+      .filter((l) => !/^\s*_[^_]+_\s*$/.test(l))
+      .map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, '').trim())
+      .find((l) => l.length > 0) ?? ''
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/** Conversations that still need attention: not resolved, and the code under them has not changed. */
+export function openComments(threads: readonly RawThread[]): OpenComment[] {
+  return threads
+    .filter((t) => !t.isResolved && !t.isOutdated)
+    .map((t) => ({
+      author: normalizeLogin(t.author),
+      path: t.path,
+      line: t.line,
+      url: t.url,
+      summary: summarize(t.body),
+    }))
 }
 
 /**

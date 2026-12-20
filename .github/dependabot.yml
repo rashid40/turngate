@@ -11,7 +11,13 @@ updates:
         update-types: [minor, patch]
       actions-toolkit:
         patterns: ["@actions/*"]
-    labels: [dependencies]
+    ignore:
+      # The action runs on Node 24, so its types must stay on Node 24.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+      # typescript-eslint supports TypeScript < 6.1 only. Lift this once it supports 7.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major, version-update:semver-minor]
 
   - package-ecosystem: github-actions
     directory: /
@@ -20,4 +26,3 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-    labels: [dependencies]

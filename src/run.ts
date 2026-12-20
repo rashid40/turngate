@@ -103,6 +103,7 @@ export async function gatherFacts(
     openComments: openComments(threads),
     reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === 'pending' && current.description.includes(RUNNING_PHRASE),
+    alreadyFailed: current?.state === 'failure',
     changedSinceLastPass: changed,
     ...(queued[0] ? { commandBy: queued[0].author } : {}),
   }

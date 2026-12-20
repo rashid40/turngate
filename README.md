@@ -120,7 +120,7 @@ Then make **`turngate`** a required check in your branch rules. The job itself i
 - **A comment counts as done** when the code under it changes (fixed), the reviewer marks it as addressed (CodeRabbit adds "✅ Addressed in commit …" when a fix lands somewhere else), or its conversation is resolved (skipped on purpose).
 - **When every AI reviewer has reviewed the latest commit and no AI comments are open, full CI runs once.**
 
-A few shortcuts: draft PRs wait until they are marked ready. If the same code already passed, `turngate` goes green without running again. Pushes to `main` always run full CI.
+A few shortcuts: draft PRs wait until they are marked ready. If the same code already passed, `turngate` goes green without running again. If full CI already failed on this commit, it stays red until a fix is pushed or someone comments `/turngate run`. Pushes to `main` always run full CI.
 
 ## When TurnGate is waiting
 

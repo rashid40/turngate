@@ -25000,6 +25000,9 @@ function decide(facts, config) {
   if (facts.alreadyRunning) {
     return result(false, "none", "Full CI is already running for this commit.");
   }
+  if (facts.alreadyFailed) {
+    return result(false, "none", `Full CI already failed on this commit: push a fix, or comment ${RUN_COMMAND} to run it again.`);
+  }
   if (facts.draft) {
     return result(false, "pending", "Draft PR: full CI runs once it is marked ready for review.");
   }
@@ -25188,6 +25191,7 @@ async function gatherFacts(api, prNumber, config, log, pull) {
     openComments: openComments(threads),
     reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === "pending" && current.description.includes(RUNNING_PHRASE),
+    alreadyFailed: current?.state === "failure",
     changedSinceLastPass: changed,
     ...queued[0] ? { commandBy: queued[0].author } : {}
   };

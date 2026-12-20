@@ -30,6 +30,19 @@ describe('decide: explicit cases', () => {
   })
 })
 
+describe('decide: already failed', () => {
+  it('keeps a failure on the same commit instead of running again', () => {
+    const d = decide(facts({ alreadyFailed: true, reviews: [review()] }), config())
+    expect(d).toMatchObject({ run: false, state: 'none' })
+    expect(d.reason).toContain('already failed')
+  })
+
+  it('still runs when someone asks for it', () => {
+    expect(decide(facts({ alreadyFailed: true, commandBy: 'rashid' }), config()).run).toBe(true)
+    expect(decide(facts({ alreadyFailed: true, labels: ['turngate:run'] }), config()).run).toBe(true)
+  })
+})
+
 describe('decide: already passed', () => {
   it('skips with success when this commit already passed', () => {
     const d = decide(facts({ changedSinceLastPass: [] }), config())

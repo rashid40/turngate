@@ -404,6 +404,13 @@ describe('runGate: lost /turngate run comments', () => {
     expect(api.reactToComment).not.toHaveBeenCalled()
   })
 
+  it('does not rerun full CI on a commit that already failed', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]')], statuses: { [HEAD]: { state: 'failure', description: 'Full CI failed.' } } })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(false)
+    expect(api.setStatus).not.toHaveBeenCalled()
+  })
+
   it('returns the commit the status was posted on', async () => {
     const r = await runGate(fakeApi(), ctx(), config(), log())
     expect(r).toMatchObject({ sha: 'merge', statusSha: HEAD })

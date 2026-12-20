@@ -30,28 +30,26 @@ Everything is optional. Most people set nothing.
 | `reason` | output | One line saying why. | |
 | `open_comments` | output | JSON list of AI comments still open, for scripts and agents. | |
 | `sha` | output | Commit to check out (the PR head for `/turngate run` comments). | |
+| `status_sha` | output | Commit the `turngate` status is on, for a report step in another job. | |
 
 **How `auto` finds your AI reviewers:** any bot that reviewed this PR, is requested as a reviewer on it, or reviewed one of the last 10 merged PRs.
 
-**Setting options** goes on the first TurnGate step, under `with:`:
+**Setting options** goes on the first TurnGate step, under `with:`. Using an output in a later step:
 
 ```yaml
-      - id: turngate
-        uses: rashid40/turngate@v1
-        with:
-          ai_reviewers: coderabbitai, copilot      # wait only for these two
-          ignore_paths: |                          # one glob per line, or comma separated
-            **/*.md
-            docs/**
-            .github/ISSUE_TEMPLATE/**
-```
+steps:
+  - id: turngate
+    uses: rashid40/turngate@v1
+    with:
+      ai_reviewers: coderabbitai, copilot      # wait only for these two
+      ignore_paths: |                          # one glob per line, or comma separated
+        **/*.md
+        docs/**
+        .github/ISSUE_TEMPLATE/**
 
-Using outputs in a later step:
-
-```yaml
-      - run: echo "TurnGate says: $REASON"
-        env:
-          REASON: ${{ steps.turngate.outputs.reason }}
+  - run: echo "$REASON"                    # e.g. "2 AI comments open."
+    env:
+      REASON: ${{ steps.turngate.outputs.reason }}
 ```
 
 There is no wait time to set. TurnGate has no timers: it reacts to pushes, reviews, the `/turngate run` comment and the `turngate:run` label.
@@ -183,6 +181,15 @@ The Quick start avoids both: the group is set on the **job**, so skipped jobs ne
 
 Comment runs use the workflow file from your default branch, so change it there.
 
+**What if we stop using an AI reviewer?**
+With `auto`, a bot you removed still counts while it appears in the last 10 merged PRs, so TurnGate keeps waiting for it on new PRs. Set `ai_reviewers` to the bots you still use (or comment `/turngate run`) until those 10 PRs have gone by.
+
+**Why a commit status and not a check run?**
+TurnGate posts the `turngate` commit status, which needs `statuses: write`. It only reads check runs (`checks: read`), to see when a reviewer's check finished. A status can be set by any job with the built-in token and stays one stable name to require.
+
+**Which comments count as `/turngate run`?**
+Only a comment whose first line is `/turngate run`, optionally followed by a space and more text, from someone with write access. `/turngate running` or a quote of the command does not count. The job's `if:` is a cheap pre-filter; TurnGate checks again.
+
 **Pull requests from forks?**
 GitHub gives fork PRs a read-only token, so TurnGate can't post its check or comment there. It logs a warning and the job goes on. If you get many fork PRs, don't make `turngate` required.
 
@@ -190,14 +197,20 @@ GitHub gives fork PRs a read-only token, so TurnGate can't post its check or com
 Yes, pass `token:` to both TurnGate steps. The built-in token is enough for everything above.
 
 **My pipeline has several jobs.**
-Put TurnGate in its own small job and make the others wait for it:
+Put TurnGate in its own small job and make the others wait for it. Keep `on:` and `permissions:` from the Quick start.
 
 ```yaml
 jobs:
   gate:
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
+    concurrency:
+      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.turngate.outputs.run }}
+      sha: ${{ steps.turngate.outputs.sha }}
+      status_sha: ${{ steps.turngate.outputs.status_sha }}
     steps:
       - id: turngate
         uses: rashid40/turngate@v1
@@ -208,6 +221,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}   # the PR code, also for comments
       - run: npm ci && npm test
 
   report:
@@ -216,6 +231,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: rashid40/turngate@v1
+        env:
+          TURNGATE_STATUS_SHA: ${{ needs.gate.outputs.status_sha }}   # report on the commit that ran
         with:
           job_status: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
 ```

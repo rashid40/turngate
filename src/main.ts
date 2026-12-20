@@ -48,6 +48,7 @@ async function main(): Promise<void> {
     core.setOutput('reason', result.reason)
     core.setOutput('open_comments', JSON.stringify(result.open))
     core.setOutput('sha', result.sha)
+    core.setOutput('status_sha', result.statusSha)
     await core.summary.addHeading('TurnGate', 3).addRaw(result.reason).write()
   } catch (err) {
     core.setFailed(err instanceof Error ? err.message : String(err))

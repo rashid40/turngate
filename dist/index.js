@@ -25320,6 +25320,7 @@ async function main() {
     setOutput("reason", result2.reason);
     setOutput("open_comments", JSON.stringify(result2.open));
     setOutput("sha", result2.sha);
+    setOutput("status_sha", result2.statusSha);
     await summary.addHeading("TurnGate", 3).addRaw(result2.reason).write();
   } catch (err) {
     setFailed(err instanceof Error ? err.message : String(err));

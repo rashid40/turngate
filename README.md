@@ -31,6 +31,29 @@ Everything is optional. Most people set nothing.
 
 **How `auto` finds your AI reviewers:** any bot that reviewed this PR, is requested as a reviewer on it, or reviewed one of the last 10 merged PRs.
 
+**Setting options** goes on the first TurnGate step, under `with:`:
+
+```yaml
+      - id: turngate
+        uses: rashid40/turngate@v1
+        with:
+          ai_reviewers: coderabbitai, copilot      # wait only for these two
+          ignore_paths: |                          # one glob per line, or comma separated
+            **/*.md
+            docs/**
+            .github/ISSUE_TEMPLATE/**
+```
+
+Using outputs in a later step:
+
+```yaml
+      - run: echo "TurnGate says: $REASON"
+        env:
+          REASON: ${{ steps.turngate.outputs.reason }}
+```
+
+There is no wait time to set. TurnGate has no timers: it reacts to pushes, reviews, the `/turngate run` comment and the `turngate:run` label.
+
 ## Quick start
 
 Add three things to the CI job you already have: TurnGate as the **first step**, an `if:` on your **slow steps**, and a **report step** at the end.

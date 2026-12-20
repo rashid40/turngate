@@ -32,6 +32,9 @@ describe('isRunCommand', () => {
     ['  /TurnGate Run  ', true],
     ['/turngate run please\nmore text', true],
     ['/turngate running', false],
+    ['/turngate run-all', false],
+    ['/turngate run\r\nthanks', true],
+    ['> /turngate run', false],
     ['please /turngate run', false],
     ['', false],
   ])('%j -> %s', (body, want) => {

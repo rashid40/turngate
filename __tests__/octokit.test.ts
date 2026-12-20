@@ -112,11 +112,14 @@ describe('createApi', () => {
 
   it('listCheckRuns maps app slugs', async () => {
     const { api } = fakeOctokit({
-      checks: { check_runs: [{ name: 'CodeRabbit', app: { slug: 'coderabbitai' }, status: 'completed' }, { name: 'x', app: null, status: 'queued' }] },
+      checks: { check_runs: [
+          { name: 'CodeRabbit', app: { slug: 'coderabbitai' }, status: 'completed', conclusion: 'success' },
+          { name: 'x', app: null, status: 'queued', conclusion: null },
+        ] },
     })
     expect(await api.listCheckRuns('s')).toEqual([
-      { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' },
-      { name: 'x', appSlug: '', status: 'queued' },
+      { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success' },
+      { name: 'x', appSlug: '', status: 'queued', conclusion: null },
     ])
   })
 

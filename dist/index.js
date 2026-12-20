@@ -24771,7 +24771,12 @@ function createApi(octokit, owner, repo) {
     },
     async listCheckRuns(sha) {
       const { data } = await octokit.rest.checks.listForRef({ ...base, ref: sha, per_page: 100 });
-      return data.check_runs.map((c) => ({ name: c.name, appSlug: c.app?.slug ?? "", status: c.status }));
+      return data.check_runs.map((c) => ({
+        name: c.name,
+        appSlug: c.app?.slug ?? "",
+        status: c.status,
+        conclusion: c.conclusion ?? null
+      }));
     },
     async listPullCommitShas(n) {
       const commits = await octokit.paginate(octokit.rest.pulls.listCommits, { ...base, pull_number: n, per_page: 100 });
@@ -24988,6 +24993,7 @@ function decide(facts, config) {
 }
 
 // src/github.ts
+var NOT_REVIEWED = /* @__PURE__ */ new Set(["skipped", "cancelled", "stale"]);
 var MAX_COMMITS_TO_SCAN = 20;
 function toReviews(raw) {
   return raw.filter((r) => r.commitId !== null && r.state !== "PENDING" && r.state !== "DISMISSED").map((r) => ({
@@ -25001,7 +25007,7 @@ function collectDoneSignals(headSha, reviews, checkRuns) {
   const out = /* @__PURE__ */ new Set();
   for (const r of reviews) if (r.commitId === headSha) out.add(r.reviewer);
   for (const c of checkRuns) {
-    if (c.status !== "completed") continue;
+    if (c.status !== "completed" || NOT_REVIEWED.has(c.conclusion ?? "")) continue;
     out.add(normalizeSignal(c.appSlug));
     out.add(normalizeSignal(c.name));
   }

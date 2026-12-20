@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeLogin, parseConfig, splitList } from '../src/config.js'
+import { isRunCommand, normalizeLogin, parseConfig, splitList } from '../src/config.js'
 
 const read = (values: Record<string, string>) => (name: string) => values[name] ?? ''
 
@@ -22,6 +22,19 @@ describe('parseConfig', () => {
     const c = parseConfig(read({ ignore_paths: '*.md\n docs/** ', job_status: ' success ' }))
     expect(c.ignorePaths).toEqual(['*.md', 'docs/**'])
     expect(c.jobStatus).toBe('success')
+  })
+})
+
+describe('isRunCommand', () => {
+  it.each([
+    ['/turngate run', true],
+    ['  /TurnGate Run  ', true],
+    ['/turngate run please\nmore text', true],
+    ['/turngate running', false],
+    ['please /turngate run', false],
+    ['', false],
+  ])('%j -> %s', (body, want) => {
+    expect(isRunCommand(body)).toBe(want)
   })
 })
 

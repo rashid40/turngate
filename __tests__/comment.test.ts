@@ -21,6 +21,7 @@ describe('waitingComment', () => {
     expect(body).toContain('[`b.ts`]')
     expect(body).toContain('Resolve its conversation')
     expect(body).toContain('turngate:run')
+    expect(body).toContain('/turngate run')
     expect(body).toContain('`head000`')
   })
 

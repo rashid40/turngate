@@ -26,6 +26,8 @@ export interface GitHubApi {
   createComment(n: number, body: string): Promise<PrComment>
   updateComment(id: number, body: string): Promise<void>
   removeLabel(n: number, label: string): Promise<void>
+  /** Adds a reaction to a PR conversation comment. */
+  reactToComment(commentId: number, content: 'rocket' | 'confused'): Promise<void>
   requestCopilotReview(n: number): Promise<void>
 }
 
@@ -34,6 +36,8 @@ export interface PullInfo {
   draft: boolean
   headSha: string
   labels: string[]
+  /** True when the PR comes from a fork. */
+  fromFork: boolean
   /** Logins of bots currently requested as reviewers, e.g. "Copilot". */
   requestedBots: string[]
 }

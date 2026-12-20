@@ -12,6 +12,15 @@ export const STATUS_CONTEXT = 'turngate'
 /** Label that starts full CI right away. TurnGate removes it once used. */
 export const RUN_LABEL = 'turngate:run'
 
+/** PR comment that starts full CI right away. */
+export const RUN_COMMAND = '/turngate run'
+
+/** True when the first line of a comment is the run command. */
+export function isRunCommand(body: string): boolean {
+  const first = body.trim().split('\n')[0]?.trim().toLowerCase() ?? ''
+  return first === RUN_COMMAND || first.startsWith(`${RUN_COMMAND} `)
+}
+
 export type InputReader = (name: string) => string
 
 export function splitList(value: string): string[] {

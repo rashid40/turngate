@@ -27,6 +27,7 @@ Everything is optional. Most people set nothing.
 | `run` | output | `true` when the round is over and full CI should run. | |
 | `reason` | output | One line saying why. | |
 | `open_comments` | output | JSON list of AI comments still open, for scripts and agents. | |
+| `sha` | output | Commit to check out (the PR head for `/turngate run` comments). | |
 
 **How `auto` finds your AI reviewers:** any bot that reviewed this PR, is requested as a reviewer on it, or reviewed one of the last 10 merged PRs.
 
@@ -44,6 +45,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   pull_request_review:            # an AI reviewer finished
     types: [submitted]
+  issue_comment:                  # someone commented /turngate run
+    types: [created]
 
 permissions:
   contents: read
@@ -52,16 +55,20 @@ permissions:
   checks: read                    # see when a reviewer's check finished
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
 
 jobs:
   build:
+    # other PR comments skip the job, which costs nothing
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
       - id: turngate                       # ① first step
         uses: rashid40/turngate@v1
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.turngate.outputs.sha }}   # the PR code, also for comments
 
       - run: npm ci                        # fast checks run on every push
       - run: npm run lint
@@ -81,7 +88,7 @@ Then make **`turngate`** a required check in your branch rules. The job itself i
 
 ## How a round works
 
-<p align="center"><img src="https://raw.githubusercontent.com/rashid40/turngate/main/.github/assets/how-it-works.png" alt="A push, AI review or turngate:run label starts the job. If an AI reviewer has not reviewed the latest commit, or any AI comment is still open, the slow steps are skipped and the TurnGate comment says what is missing. Otherwise full CI runs once and turngate turns green or red." width="480"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/rashid40/turngate/main/.github/assets/how-it-works.png" alt="A push, AI review, /turngate run comment or turngate:run label starts the job. If an AI reviewer has not reviewed the latest commit, or any AI comment is still open, the slow steps are skipped and the TurnGate comment says what is missing. Otherwise full CI runs once and turngate turns green or red." width="480"></p>
 
 - **A push:** the AI reviewer has not seen the new commit yet, so the slow steps are skipped.
 - **The AI review arrives:** if it left comments, the slow steps are skipped again, because fixes are coming.
@@ -103,12 +110,13 @@ TurnGate keeps **one comment** on the PR and edits it as things change. It is wr
 >
 > **What to do:**
 > 1. Fix a comment and push. A comment counts as fixed once the code under it changes.
-> 2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, add the label `turngate:run`.
-> 3. Need full CI now anyway? Add the label `turngate:run`.
+> 2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment `/turngate run`.
+> 3. Need full CI now anyway? Comment `/turngate run` or add the label `turngate:run`.
 
 Then it changes to "full CI is running", and finally "passed" or "failed".
 
-**`turngate:run`** is a one-time button: full CI runs right away, and TurnGate removes the label again.
+**Run full CI now:** comment **`/turngate run`** on the PR, or add the label **`turngate:run`** (TurnGate removes it again, so it works as a one-time button). TurnGate reacts with 🚀 to the comment.
+For safety, the comment only works for people with write access and on PRs from the same repo, not forks.
 
 **For coding agents**, add this to `AGENTS.md` or `.github/copilot-instructions.md`:
 
@@ -117,7 +125,7 @@ Then it changes to "full CI is running", and finally "passed" or "failed".
 Full CI runs once per review round. If the `turngate` check is pending, read the
 TurnGate comment on the PR: fix each open AI comment and push, or resolve its
 conversation if you skip it on purpose. If you only resolved comments and pushed
-nothing, add the label `turngate:run`. Never push empty commits to restart CI.
+nothing, comment `/turngate run`. Never push empty commits to restart CI.
 ```
 
 ## Reviewer setup
@@ -125,12 +133,12 @@ nothing, add the label `turngate:run`. Never push empty commits to restart CI.
 - **CodeRabbit:** works as is. It reviews every push.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
-- **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use the label, or leave them out.
+- **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.
 
 ## FAQ
 
 **What if the AI reviewer never answers?**
-`turngate` stays pending and the comment says who it is waiting for. Add `turngate:run`. There are no timers, because a timer would need a scheduled workflow that costs minutes.
+`turngate` stays pending and the comment says who it is waiting for. Comment `/turngate run`. There are no timers, because a timer would need a scheduled workflow that costs minutes.
 
 **What do the short runs cost?**
 On private repos GitHub bills each job at least 1 minute, so a skipped run costs about 1 minute instead of your full pipeline. On public repos Actions is free.

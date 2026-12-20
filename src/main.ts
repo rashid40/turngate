@@ -1,8 +1,8 @@
 import * as core from '@actions/core'
 import * as github from '@actions/github'
-import { parseConfig } from './config.js'
+import { isRunCommand, parseConfig } from './config.js'
 import { createApi } from './octokit.js'
-import { runGate, runReport, type EventContext } from './run.js'
+import { runGate, runReport, type EventContext, type RunCommand } from './run.js'
 
 /** Set by the gate step, read by the report step in the same job. */
 const RAN_VARIABLE = 'TURNGATE_RAN'
@@ -14,11 +14,20 @@ async function main(): Promise<void> {
     const ctx = github.context
     const api = createApi(github.getOctokit(token), ctx.repo.owner, ctx.repo.repo)
 
-    // pull_request, pull_request_review and pull_request_review_thread all carry the PR.
+    // pull_request and pull_request_review carry the PR; issue_comment carries it as an issue.
     const pr = ctx.payload.pull_request as { number?: number } | undefined
+    const issue = ctx.payload.issue as { number?: number; pull_request?: unknown } | undefined
+    const comment = ctx.payload.comment as
+      | { id: number; body?: string; user?: { login?: string }; author_association?: string }
+      | undefined
+    const command: RunCommand | undefined =
+      ctx.eventName === 'issue_comment' && comment && isRunCommand(comment.body ?? '')
+        ? { commentId: comment.id, author: comment.user?.login ?? 'unknown', association: comment.author_association ?? 'NONE' }
+        : undefined
     const eventContext: EventContext = {
       eventName: ctx.eventName,
-      prNumber: pr?.number,
+      prNumber: pr?.number ?? (issue?.pull_request ? issue.number : undefined),
+      command,
       sha: ctx.sha,
       runUrl: `${ctx.serverUrl}/${ctx.repo.owner}/${ctx.repo.repo}/actions/runs/${ctx.runId}`,
     }
@@ -35,6 +44,7 @@ async function main(): Promise<void> {
     core.setOutput('run', result.run ? 'true' : 'false')
     core.setOutput('reason', result.reason)
     core.setOutput('open_comments', JSON.stringify(result.open))
+    core.setOutput('sha', result.sha)
     await core.summary.addHeading('TurnGate', 3).addRaw(result.reason).write()
   } catch (err) {
     core.setFailed(err instanceof Error ? err.message : String(err))

@@ -16,6 +16,11 @@ describe('decide: explicit cases', () => {
     expect(d.reason).toContain(RUN_LABEL)
   })
 
+  it('runs on the /turngate run command, even while a run is going', () => {
+    const d = decide(facts({ commandBy: 'rashid', alreadyRunning: true, openComments: [comment()] }), config())
+    expect(d).toMatchObject({ run: true, reason: '/turngate run by @rashid: running full CI.' })
+  })
+
   it('does nothing when full CI already runs for this commit', () => {
     expect(decide(facts({ alreadyRunning: true }), config())).toMatchObject({ run: false, state: 'none' })
   })

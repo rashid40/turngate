@@ -64,7 +64,12 @@ export interface RawCheckRun {
   name: string
   appSlug: string
   status: string
+  /** "success", "skipped", ... once completed, else null. */
+  conclusion: string | null
 }
+
+/** Check conclusions that mean the reviewer did not actually review. */
+const NOT_REVIEWED = new Set(['skipped', 'cancelled', 'stale'])
 
 export interface StatusInfo {
   state: string
@@ -96,7 +101,8 @@ export function collectDoneSignals(headSha: string, reviews: readonly Review[], 
   const out = new Set<string>()
   for (const r of reviews) if (r.commitId === headSha) out.add(r.reviewer)
   for (const c of checkRuns) {
-    if (c.status !== 'completed') continue
+    // A skipped check (e.g. CodeRabbit not reviewing this repo) is not a finished review.
+    if (c.status !== 'completed' || NOT_REVIEWED.has(c.conclusion ?? '')) continue
     out.add(normalizeSignal(c.appSlug))
     out.add(normalizeSignal(c.name))
   }

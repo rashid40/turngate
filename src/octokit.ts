@@ -117,7 +117,12 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
 
     async listCheckRuns(sha) {
       const { data } = await octokit.rest.checks.listForRef({ ...base, ref: sha, per_page: 100 })
-      return data.check_runs.map((c) => ({ name: c.name, appSlug: c.app?.slug ?? '', status: c.status }))
+      return data.check_runs.map((c) => ({
+        name: c.name,
+        appSlug: c.app?.slug ?? '',
+        status: c.status,
+        conclusion: c.conclusion ?? null,
+      }))
     },
 
     async listPullCommitShas(n) {

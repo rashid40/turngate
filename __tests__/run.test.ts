@@ -113,9 +113,10 @@ describe('github helpers', () => {
       HEAD,
       toReviews([bot('copilot-pull-request-reviewer[bot]'), bot('old', OLD)]),
       [
-        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed' },
-        { name: 'Sonar', appSlug: 'sonar', status: 'in_progress' },
-        { name: '', appSlug: '', status: 'completed' },
+        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success' },
+        { name: 'Sonar', appSlug: 'sonar', status: 'in_progress', conclusion: null },
+        { name: 'Qodo', appSlug: 'qodo', status: 'completed', conclusion: 'skipped' },
+        { name: '', appSlug: '', status: 'completed', conclusion: 'neutral' },
       ],
     )
     expect(got).toEqual(['coderabbit', 'coderabbitai', 'copilot-pull-request-reviewer'])
@@ -159,6 +160,15 @@ describe('github helpers', () => {
       await changedSinceLastPass(api, 7, HEAD, STATUS_CONTEXT)
       expect(api.getStatus).toHaveBeenCalledTimes(MAX_COMMITS_TO_SCAN)
     })
+  })
+})
+
+describe('runGate: real-world cases', () => {
+  it('a skipped CodeRabbit check (repo not reviewed) does not end the round', async () => {
+    const api = fakeApi({ checkRuns: [{ name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'skipped' }] })
+    const r = await runGate(api, ctx(), config({ ai_reviewers: 'coderabbitai' }), log())
+    expect(r.run).toBe(false)
+    expect(r.reason).toContain('Waiting for coderabbitai')
   })
 })
 

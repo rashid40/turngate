@@ -25208,6 +25208,7 @@ async function upsertComment(api, prNumber, body, createIfMissing) {
 }
 async function runGate(api, ctx, config, log) {
   if (ctx.eventName === "issue_comment") return runCommand(api, ctx, config, log);
+  if (ctx.eventName === "check_run") return runCheck(api, ctx, config, log);
   if (ctx.prNumber === void 0) {
     const reason = `Not a pull request: ${RUNNING_PHRASE}.`;
     log.info(reason);
@@ -25219,6 +25220,17 @@ async function runGate(api, ctx, config, log) {
     return { run: true, reason, open: [], sha: ctx.sha, statusSha: ctx.sha };
   }
   return gate(api, ctx, config, log, await gatherFacts(api, ctx.prNumber, config, log), ctx.prNumber, ctx.sha);
+}
+async function runCheck(api, ctx, config, log) {
+  const skip = (reason) => {
+    log.info(reason);
+    return { run: false, reason, open: [], sha: ctx.sha, statusSha: ctx.sha };
+  };
+  if (ctx.prNumber === void 0) return skip("This check is not on an open pull request from this repo: nothing to do.");
+  const pull = await api.getPull(ctx.prNumber);
+  if (pull.fromFork) return skip("Check runs never start full CI for fork PRs.");
+  const gathered = await gatherFacts(api, ctx.prNumber, config, log, pull);
+  return gate(api, ctx, config, log, gathered, ctx.prNumber, gathered.facts.headSha);
 }
 async function runCommand(api, ctx, config, log) {
   const skip = (reason) => {
@@ -25297,7 +25309,7 @@ async function main() {
     const token = getInput("token", { required: true });
     const ctx = context2;
     const api = createApi(getOctokit(token), ctx.repo.owner, ctx.repo.repo);
-    const pr = ctx.payload.pull_request;
+    const pr = ctx.payload.pull_request ?? ctx.payload.check_run?.pull_requests?.[0];
     const issue2 = ctx.payload.issue;
     const comment = ctx.payload.comment;
     const command = ctx.eventName === "issue_comment" && comment && isRunCommand(comment.body ?? "") ? { commentId: comment.id, author: comment.user?.login ?? "unknown", association: comment.author_association ?? "NONE" } : void 0;

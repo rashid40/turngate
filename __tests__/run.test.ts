@@ -378,6 +378,31 @@ describe('runGate: /turngate run comments', () => {
   })
 })
 
+describe('runGate: check_run events', () => {
+  const checkCtx = (overrides: Partial<EventContext> = {}) => ctx({ eventName: 'check_run', sha: 'main-sha', ...overrides })
+  const finished = { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success', title: 'Finished' }
+
+  it('a finished CodeRabbit check with no review ends the round and checks out the PR head', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]', OLD)], checkRuns: [finished] })
+    const r = await runGate(api, checkCtx(), config({ ai_reviewers: 'coderabbitai' }), log())
+    expect(r).toMatchObject({ run: true, sha: HEAD, statusSha: HEAD })
+  })
+
+  it('still holds while comments are open', async () => {
+    const api = fakeApi({ checkRuns: [finished], threads: [thread()] })
+    expect((await runGate(api, checkCtx(), config({ ai_reviewers: 'coderabbitai' }), log())).run).toBe(false)
+  })
+
+  it('does nothing without a PR or for fork PRs', async () => {
+    const none = fakeApi()
+    expect(await runGate(none, checkCtx({ prNumber: undefined }), config(), log())).toMatchObject({ run: false, sha: 'main-sha' })
+    expect(none.setStatus).not.toHaveBeenCalled()
+    const fork = fakeApi({ fromFork: true, checkRuns: [finished] })
+    expect((await runGate(fork, checkCtx(), config({ ai_reviewers: 'coderabbitai' }), log())).run).toBe(false)
+    expect(fork.setStatus).not.toHaveBeenCalled()
+  })
+})
+
 describe('runGate: lost /turngate run comments', () => {
   const lost = (overrides: Partial<IssueComment> = {}): IssueComment => ({
     id: 21,

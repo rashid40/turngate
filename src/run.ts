@@ -123,6 +123,7 @@ async function upsertComment(api: GitHubApi, prNumber: number, body: string, cre
 
 export async function runGate(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<GateResult> {
   if (ctx.eventName === 'issue_comment') return runCommand(api, ctx, config, log)
+  if (ctx.eventName === 'check_run') return runCheck(api, ctx, config, log)
 
   if (ctx.prNumber === undefined) {
     const reason = `Not a pull request: ${RUNNING_PHRASE}.`
@@ -134,6 +135,23 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
   }
 
   return gate(api, ctx, config, log, await gatherFacts(api, ctx.prNumber, config, log), ctx.prNumber, ctx.sha)
+}
+
+/**
+ * check_run events: another app's check finished, e.g. CodeRabbit, which does
+ * not post a GitHub review when it finds nothing. Like comment runs, these use
+ * the default branch's workflow, so check out the PR head, and never for forks.
+ */
+async function runCheck(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<GateResult> {
+  const skip = (reason: string): GateResult => {
+    log.info(reason)
+    return { run: false, reason, open: [], sha: ctx.sha, statusSha: ctx.sha }
+  }
+  if (ctx.prNumber === undefined) return skip('This check is not on an open pull request from this repo: nothing to do.')
+  const pull = await api.getPull(ctx.prNumber)
+  if (pull.fromFork) return skip('Check runs never start full CI for fork PRs.')
+  const gathered = await gatherFacts(api, ctx.prNumber, config, log, pull)
+  return gate(api, ctx, config, log, gathered, ctx.prNumber, gathered.facts.headSha)
 }
 
 /** issue_comment events: only "/turngate run" from someone with write access on a same-repo PR starts full CI. */

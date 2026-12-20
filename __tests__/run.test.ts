@@ -132,6 +132,12 @@ describe('github helpers', () => {
   it('summarize strips markup and shortens', () => {
     expect(summarize('<!-- x -->\n<details>hide</details>\n## **Use const**')).toBe('Use const')
     expect(summarize('')).toBe('')
+    // CodeRabbit's current format: an icon, a severity tag line, then the bold title.
+    expect(
+      summarize(
+        '<!-- x -->\n\n**<picture><img src="a.svg"></picture> Minor** · **Data Integrity** · **Quick win**\n\n**Exclude inherited properties.**\n\nDetails',
+      ),
+    ).toBe('Exclude inherited properties.')
     expect(summarize('<scr<script>ipt>alert(1)')).toBe('iptalert(1)')
     expect(summarize('ok <!-- never closed')).toBe('ok')
     expect(summarize('<details>never closed')).toBe('')

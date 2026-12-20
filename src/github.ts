@@ -141,6 +141,8 @@ export function summarize(body: string, max = 100): string {
       .split('\n')
       // Skip italic tag lines such as CodeRabbit's "_⚠️ Potential issue_".
       .filter((l) => !/^\s*_[^_]+_\s*$/.test(l))
+      // ...and severity tag lines such as "Minor · Data Integrity · Quick win".
+      .filter((l) => !l.includes(' · '))
       .map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, '').trim())
       .find((l) => l.length > 0) ?? ''
   return line.length > max ? `${line.slice(0, max - 1)}…` : line

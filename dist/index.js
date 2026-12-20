@@ -25035,7 +25035,7 @@ function stripHtml(text) {
 }
 function summarize(body, max = 100) {
   const text = stripHtml(body);
-  const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
+  const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).filter((l) => !l.includes(" \xB7 ")).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
 }
 function openComments(threads) {

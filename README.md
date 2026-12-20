@@ -25,7 +25,6 @@ Everything is optional. Most people set nothing.
 |---|---|---|---|
 | `ai_reviewers` | input | AI reviewers to wait for, e.g. `coderabbitai, copilot`. `none` never waits. | `auto` (detected) |
 | `ignore_paths` | input | Changes only to these files never need full CI again. | `**/*.md, docs/**` |
-| `review_command` | input | Comment to post once per new commit for a reviewer that only reviews when asked, e.g. `@coderabbitai review`. | none |
 | `job_status` | input | Report step only: `${{ job.status }}`. | |
 | `run` | output | `true` when the round is over and full CI should run. | |
 | `reason` | output | One line saying why. | |
@@ -80,13 +79,13 @@ permissions:
   statuses: write                 # the turngate check
   checks: read                    # see when a reviewer's check finished
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
-
 jobs:
   build:
     # other PR comments skip the job, which costs nothing
     if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
+    concurrency:                    # on the job, not the workflow: see the FAQ
+      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}   # only a new push cancels
     runs-on: ubuntu-latest
     steps:
       - id: turngate                       # ① first step
@@ -121,7 +120,7 @@ Then make **`turngate`** a required check in your branch rules. The job itself i
 - **A comment counts as done** when the code under it changes (fixed), the reviewer marks it as addressed (CodeRabbit adds "✅ Addressed in commit …" when a fix lands somewhere else), or its conversation is resolved (skipped on purpose).
 - **When every AI reviewer has reviewed the latest commit and no AI comments are open, full CI runs once.**
 
-A few shortcuts: draft PRs wait until they are marked ready. If the same code already passed, `turngate` goes green without running again. Pushes to `main` always run full CI.
+A few shortcuts: draft PRs wait until they are marked ready. If the same code already passed, `turngate` goes green without running again. If full CI already failed on this commit, it stays red until a fix is pushed or someone comments `/turngate run`. Pushes to `main` always run full CI.
 
 ## When TurnGate is waiting
 
@@ -160,7 +159,7 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 
 ## Reviewer setup
 
-- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then set `review_command: "@coderabbitai review"` so TurnGate asks once per new commit. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
+- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
 - **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.
@@ -175,6 +174,14 @@ GitHub runs comment-triggered workflows on the default branch, so that job is li
 
 **What do the short runs cost?**
 On private repos GitHub bills each job at least 1 minute, so a skipped run costs about 1 minute instead of your full pipeline. On public repos Actions is free.
+
+**Can I just use `cancel-in-progress: true`?**
+Not on its own. Every PR event joins the concurrency group: a review, a label, even a "thanks" comment whose job is skipped. With plain `cancel-in-progress: true`, any of them kills the full CI that is running, and you pay for it again. Without cancelling, GitHub keeps only one waiting run per group and drops the older one, so a waiting `/turngate run` can be lost.
+The Quick start avoids both: the group is set on the **job**, so skipped jobs never join it, and it cancels **only when new commits are pushed** (`synchronize`), when the running commit is out of date anyway. TurnGate also covers what is left:
+- A cancelled run sets `turngate` back to pending on the commit that ran, not on the new one, and the new push is judged as usual.
+- A `/turngate run` that GitHub dropped is picked up by the next run: TurnGate looks for commands it never answered with 🚀.
+
+Comment runs use the workflow file from your default branch, so change it there.
 
 **Pull requests from forks?**
 GitHub gives fork PRs a read-only token, so TurnGate can't post its check or comment there. It logs a warning and the job goes on. If you get many fork PRs, don't make `turngate` required.

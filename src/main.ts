@@ -6,6 +6,8 @@ import { runGate, runReport, type EventContext, type RunCommand } from './run.js
 
 /** Set by the gate step, read by the report step in the same job. */
 const RAN_VARIABLE = 'TURNGATE_RAN'
+/** Commit the gate step posted its status on, so the report posts there too. */
+const SHA_VARIABLE = 'TURNGATE_STATUS_SHA'
 
 async function main(): Promise<void> {
   try {
@@ -35,12 +37,13 @@ async function main(): Promise<void> {
 
     if (config.jobStatus !== undefined) {
       // Unset means the report runs in a separate job, guarded by its own `if:`.
-      await runReport(api, eventContext, config, log, process.env[RAN_VARIABLE] !== 'false')
+      await runReport(api, eventContext, config, log, process.env[RAN_VARIABLE] !== 'false', process.env[SHA_VARIABLE] || undefined)
       return
     }
 
     const result = await runGate(api, eventContext, config, log)
     core.exportVariable(RAN_VARIABLE, result.run ? 'true' : 'false')
+    core.exportVariable(SHA_VARIABLE, result.statusSha)
     core.setOutput('run', result.run ? 'true' : 'false')
     core.setOutput('reason', result.reason)
     core.setOutput('open_comments', JSON.stringify(result.open))

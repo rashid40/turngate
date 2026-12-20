@@ -17,14 +17,6 @@ inputs:
     description: Comma or newline separated globs. Changes only to these files never trigger full CI.
     required: false
     default: "**/*.md, docs/**"
-  review_command:
-    description: >-
-      Optional. A PR comment TurnGate posts once for each new commit that an AI
-      reviewer has not reviewed yet, for reviewers that only review when asked.
-      Example "@coderabbitai review". Leave empty if your reviewer reviews every
-      push by itself, or it may review twice.
-    required: false
-    default: ""
   job_status:
     description: Report step only. Pass job.status in an expression, as shown in the README.
     required: false

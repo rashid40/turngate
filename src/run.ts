@@ -6,6 +6,8 @@ import {
   collectDoneSignals,
   collectReviewerNotes,
   openComments,
+  TRUSTED_ASSOCIATIONS,
+  unansweredCommands,
   toReviews,
   type GitHubApi,
 } from './github.js'
@@ -29,8 +31,7 @@ export interface RunCommand {
   association: string
 }
 
-/** Only people with write access can start full CI from a comment. */
-export const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+export { TRUSTED_ASSOCIATIONS }
 
 export interface Logger {
   info(message: string): void
@@ -43,6 +44,8 @@ export interface GateResult {
   open: OpenComment[]
   /** Commit to check out. For PR comments this is the PR head, not the default branch. */
   sha: string
+  /** Commit the turngate status was posted on; the report step must post there too. */
+  statusSha: string
 }
 
 async function attempt(log: Logger, what: string, fn: () => Promise<unknown>): Promise<void> {
@@ -63,13 +66,19 @@ async function optional<T>(log: Logger, what: string, fn: () => Promise<T[]>): P
   }
 }
 
+export interface Gathered {
+  facts: Facts
+  /** Lost `/turngate run` comments to answer (never on fork PRs). */
+  queued: { id: number; author: string }[]
+}
+
 export async function gatherFacts(
   api: GitHubApi,
   prNumber: number,
   config: Config,
   log: Logger,
   pull?: Awaited<ReturnType<GitHubApi['getPull']>>,
-): Promise<Facts> {
+): Promise<Gathered> {
   pull ??= await api.getPull(prNumber)
   const [rawReviews, threads, recentBots, checkRuns, changed, current, comments] = await Promise.all([
     api.listReviews(prNumber),
@@ -81,7 +90,8 @@ export async function gatherFacts(
     optional(log, 'PR comments', () => api.listComments(prNumber)),
   ])
   const reviews = toReviews(rawReviews)
-  return {
+  const queued = pull.fromFork ? [] : unansweredCommands(comments).map((c) => ({ id: c.id, author: c.login }))
+  const facts: Facts = {
     isPullRequest: true,
     draft: pull.draft,
     headSha: pull.headSha,
@@ -93,23 +103,11 @@ export async function gatherFacts(
     openComments: openComments(threads),
     reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === 'pending' && current.description.includes(RUNNING_PHRASE),
+    alreadyFailed: current?.state === 'failure',
     changedSinceLastPass: changed,
+    ...(queued[0] ? { commandBy: queued[0].author } : {}),
   }
-}
-
-/** Hidden marker on the review request comment; it carries the commit it was posted for. */
-export const ASK_MARKER = '<!-- turngate:ask'
-
-/**
- * Posts the configured review command once for the head commit, for reviewers
- * that only review when asked. The previous request is deleted to keep the PR tidy.
- */
-async function askForReview(api: GitHubApi, prNumber: number, command: string, headSha: string): Promise<void> {
-  const tag = `${ASK_MARKER} ${headSha} -->`
-  const asks = (await api.listComments(prNumber)).filter((c) => c.body.includes(ASK_MARKER))
-  if (asks.some((c) => c.body.includes(tag))) return
-  for (const c of asks) await api.deleteComment(c.id)
-  await api.createComment(prNumber, `${command}\n\n${tag}`)
+  return { facts, queued }
 }
 
 /** Creates or edits TurnGate's single PR comment. Never creates one just to say "running". */
@@ -132,7 +130,7 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
     await attempt(log, `post the "${STATUS_CONTEXT}" status`, () =>
       api.setStatus(ctx.sha, 'pending', STATUS_CONTEXT, reason, ctx.runUrl),
     )
-    return { run: true, reason, open: [], sha: ctx.sha }
+    return { run: true, reason, open: [], sha: ctx.sha, statusSha: ctx.sha }
   }
 
   return gate(api, ctx, config, log, await gatherFacts(api, ctx.prNumber, config, log), ctx.prNumber, ctx.sha)
@@ -142,7 +140,7 @@ export async function runGate(api: GitHubApi, ctx: EventContext, config: Config,
 async function runCommand(api: GitHubApi, ctx: EventContext, config: Config, log: Logger): Promise<GateResult> {
   const skip = (reason: string): GateResult => {
     log.info(reason)
-    return { run: false, reason, open: [], sha: ctx.sha }
+    return { run: false, reason, open: [], sha: ctx.sha, statusSha: ctx.sha }
   }
   if (ctx.prNumber === undefined || ctx.command === undefined) return skip(`Not a ${RUN_COMMAND} comment on a PR: nothing to do.`)
 
@@ -159,9 +157,10 @@ async function runCommand(api: GitHubApi, ctx: EventContext, config: Config, log
   }
 
   await attempt(log, 'react to the comment', () => api.reactToComment(command.commentId, 'rocket'))
-  const facts = { ...(await gatherFacts(api, prNumber, config, log, pull)), commandBy: command.author }
+  const gathered = await gatherFacts(api, prNumber, config, log, pull)
+  const facts = { ...gathered.facts, commandBy: command.author }
   // Comment runs start on the default branch, so tell checkout to use the PR head.
-  return gate(api, ctx, config, log, facts, prNumber, facts.headSha)
+  return gate(api, ctx, config, log, { facts, queued: gathered.queued }, prNumber, facts.headSha)
 }
 
 async function gate(
@@ -169,14 +168,18 @@ async function gate(
   ctx: EventContext,
   config: Config,
   log: Logger,
-  facts: Facts,
+  { facts, queued }: Gathered,
   prNumber: number,
   sha: string,
 ): Promise<GateResult> {
   const decision: Decision = decide(facts, config)
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`)
 
-  if (decision.state === 'none') return { run: false, reason: decision.reason, open: [], sha }
+  // Mark lost commands as handled, so each one starts full CI at most once.
+  for (const c of queued) await attempt(log, 'react to the comment', () => api.reactToComment(c.id, 'rocket'))
+
+  const statusSha = facts.headSha
+  if (decision.state === 'none') return { run: false, reason: decision.reason, open: [], sha, statusSha }
 
   let commentUrl: string | undefined
   await attempt(log, 'update the TurnGate PR comment', async () => {
@@ -207,25 +210,34 @@ async function gate(
     await attempt(log, 'request a Copilot review', () => api.requestCopilotReview(prNumber))
   }
 
-  if (!decision.run && decision.waitingFor.length > 0 && config.reviewCommand !== undefined) {
-    const command = config.reviewCommand
-    await attempt(log, 'post the review request', () => askForReview(api, prNumber, command, facts.headSha))
-  }
-
-  return { run: decision.run, reason: decision.reason, open: decision.open, sha }
+  return { run: decision.run, reason: decision.reason, open: decision.open, sha, statusSha }
 }
 
-export async function runReport(api: GitHubApi, ctx: EventContext, config: Config, log: Logger, gateRan: boolean): Promise<void> {
+/**
+ * Posts the final status. `statusSha` is the commit the gate step judged; a new
+ * push may have moved the PR head since (that is how a run gets cancelled), and
+ * the result belongs to the commit that ran, not the new one.
+ */
+export async function runReport(
+  api: GitHubApi,
+  ctx: EventContext,
+  config: Config,
+  log: Logger,
+  gateRan: boolean,
+  statusSha?: string,
+): Promise<void> {
   if (!gateRan) {
     log.info('TurnGate did not start full CI in this job, so its status stands.')
     return
   }
   const outcome = summarizeJobStatus(config.jobStatus ?? '')
-  const sha = ctx.prNumber === undefined ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha
-  log.info(`${outcome.state}: ${outcome.description}`)
+  const head = ctx.prNumber === undefined ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha
+  const sha = statusSha ?? head
+  log.info(`${outcome.state} on ${sha.slice(0, 7)}: ${outcome.description}`)
 
   let commentUrl: string | undefined
-  if (ctx.prNumber !== undefined) {
+  // The PR comment describes the latest commit, so leave it alone once a newer one exists.
+  if (ctx.prNumber !== undefined && sha === head) {
     const prNumber = ctx.prNumber
     await attempt(log, 'update the TurnGate PR comment', async () => {
       commentUrl = await upsertComment(api, prNumber, finalComment(sha, outcome.final), false)

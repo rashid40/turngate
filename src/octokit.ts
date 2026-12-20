@@ -171,12 +171,16 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
 
     async listComments(n) {
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 })
-      return comments.map((c) => ({ id: c.id, login: c.user?.login ?? '', userType: c.user?.type ?? 'User', body: c.body ?? '' }))
+      return comments.map((c) => ({
+        id: c.id,
+        login: c.user?.login ?? '',
+        userType: c.user?.type ?? 'User',
+        body: c.body ?? '',
+        association: c.author_association ?? 'NONE',
+        handled: (c.reactions?.rocket ?? 0) + (c.reactions?.confused ?? 0),
+      }))
     },
 
-    async deleteComment(id) {
-      await octokit.rest.issues.deleteComment({ ...base, comment_id: id })
-    },
 
     async createComment(n, body) {
       const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body })

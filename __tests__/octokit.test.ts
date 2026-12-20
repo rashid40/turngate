@@ -13,7 +13,6 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
       createComment: vi.fn(async () => ({ data: data.created })),
       updateComment: vi.fn(async () => ({})),
       removeLabel: vi.fn(async () => ({})),
-      deleteComment: vi.fn(async () => ({})),
     },
     reactions: { createForIssueComment: vi.fn(async () => ({})) },
     checks: { listForRef: vi.fn(async () => ({ data: data.checks })) },
@@ -174,19 +173,23 @@ describe('createApi', () => {
     expect(rest.issues.updateComment).toHaveBeenCalledWith({ owner: 'o', repo: 'r', comment_id: 2, body: 'new' })
   })
 
-  it('lists and deletes PR comments', async () => {
-    const { api, rest } = fakeOctokit({
+  it('lists PR comments', async () => {
+    const { api } = fakeOctokit({
       issueComments: [
         { id: 1, body: null, user: null },
-        { id: 2, body: 'hi', user: { login: 'coderabbitai[bot]', type: 'Bot' } },
+        {
+          id: 2,
+          body: 'hi',
+          user: { login: 'coderabbitai[bot]', type: 'Bot' },
+          author_association: 'NONE',
+          reactions: { rocket: 1, confused: 1 },
+        },
       ],
     })
     expect(await api.listComments(1)).toEqual([
-      { id: 1, login: '', userType: 'User', body: '' },
-      { id: 2, login: 'coderabbitai[bot]', userType: 'Bot', body: 'hi' },
+      { id: 1, login: '', userType: 'User', body: '', association: 'NONE', handled: 0 },
+      { id: 2, login: 'coderabbitai[bot]', userType: 'Bot', body: 'hi', association: 'NONE', handled: 2 },
     ])
-    await api.deleteComment(2)
-    expect(rest.issues.deleteComment).toHaveBeenCalledWith({ owner: 'o', repo: 'r', comment_id: 2 })
   })
 
   it('removes labels and requests Copilot reviews', async () => {

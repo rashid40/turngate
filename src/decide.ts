@@ -56,6 +56,8 @@ export interface Facts {
   reviewerNotes: ReviewerNote[]
   /** True when TurnGate already started full CI for this exact commit. */
   alreadyRunning: boolean
+  /** True when full CI already failed on this exact commit. */
+  alreadyFailed?: boolean
   /**
    * Files changed since the most recent commit on this PR that passed full CI.
    * `null` when no commit has passed yet, or the change list could not be
@@ -161,6 +163,11 @@ export function decide(facts: Facts, config: Config): Decision {
 
   if (facts.alreadyRunning) {
     return result(false, 'none', 'Full CI is already running for this commit.')
+  }
+
+  if (facts.alreadyFailed) {
+    // Running the same code again would fail again. Keep the red status until a fix is pushed.
+    return result(false, 'none', `Full CI already failed on this commit: push a fix, or comment ${RUN_COMMAND} to run it again.`)
   }
 
   if (facts.draft) {

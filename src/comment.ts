@@ -1,4 +1,4 @@
-import { RUN_LABEL } from './config.js'
+import { RUN_COMMAND, RUN_LABEL } from './config.js'
 import type { Decision } from './decide.js'
 
 /** Hidden marker that identifies TurnGate's own PR comment. */
@@ -31,12 +31,12 @@ export function waitingComment(decision: Decision, headSha: string): string {
   if (decision.open.length > 0) {
     lines.push(
       '1. Fix a comment and push. A comment counts as fixed once the code under it changes.',
-      `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, add the label \`${RUN_LABEL}\`.`,
+      `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment \`${RUN_COMMAND}\`.`,
     )
   } else {
     lines.push('1. Nothing. Full CI starts by itself once the review arrives.', '2. If the reviewer does not review new pushes by itself, re-request its review.')
   }
-  lines.push(`3. Need full CI now anyway? Add the label \`${RUN_LABEL}\`.`, '')
+  lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`, '')
   lines.push('Full CI runs by itself once every AI reviewer has reviewed the latest commit and no AI comments are open.')
   return lines.join('\n')
 }
@@ -54,7 +54,7 @@ export function finalComment(headSha: string, state: FinalState): string {
   const next = {
     success: 'Ready to merge as far as CI is concerned.',
     failure: 'Fix the failure and push. Full CI runs again once the review round is over.',
-    cancelled: `Push again or add the label \`${RUN_LABEL}\` to run it again.`,
+    cancelled: `Push again or comment \`${RUN_COMMAND}\` to run it again.`,
   }[state]
   return [COMMENT_MARKER, title, '', `On \`${shortSha(headSha)}\`. ${next}`].join('\n')
 }

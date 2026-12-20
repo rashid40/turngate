@@ -1,11 +1,11 @@
 flowchart TD
-    A([Push, AI review,<br/>or turngate:run label]) --> B{Every AI reviewer has<br/>reviewed the latest commit?}
+    A([Push, AI review,<br/>or /turngate run]) --> B{Every AI reviewer has<br/>reviewed the latest commit?}
     B -- No --> W["Slow steps skipped<br/>TurnGate comment says what is missing"]
     B -- Yes --> C{Any AI comments<br/>still open?}
     C -- Yes --> W
     C -- No --> D["Full CI runs once"]
     D --> E(["turngate ✅ or ❌"])
-    W -. "fix and push,<br/>or resolve and add turngate:run" .-> A
+    W -. "fix and push,<br/>or resolve and comment /turngate run" .-> A
 
     classDef go fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef hold fill:#fef9c3,stroke:#ca8a04,color:#713f12

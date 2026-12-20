@@ -1,4 +1,4 @@
-import { normalizeLogin, RUN_LABEL, type Config } from './config.js'
+import { normalizeLogin, RUN_COMMAND, RUN_LABEL, type Config } from './config.js'
 import { matchesAny } from './glob.js'
 
 export interface Review {
@@ -26,6 +26,8 @@ export interface Facts {
   draft: boolean
   headSha: string
   labels: string[]
+  /** Who asked for full CI with the run command in this event, if anyone. */
+  commandBy?: string
   /** Reviews on this PR. */
   reviews: Review[]
   /** Bots seen as reviewers elsewhere: requested on this PR, or reviewing recent merged PRs. */
@@ -117,6 +119,10 @@ function result(run: boolean, state: Decision['state'], reason: string, extra: P
 export function decide(facts: Facts, config: Config): Decision {
   if (!facts.isPullRequest) {
     return result(true, 'pending', `Not a pull request: ${RUNNING_PHRASE}.`)
+  }
+
+  if (facts.commandBy !== undefined) {
+    return result(true, 'pending', `${RUN_COMMAND} by @${facts.commandBy}: ${RUNNING_PHRASE}.`)
   }
 
   if (facts.labels.includes(RUN_LABEL)) {

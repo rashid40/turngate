@@ -15,7 +15,7 @@ export function summarizeJobStatus(status: string): ReportOutcome {
       return { final: 'failure', state: 'failure', description: 'Full CI failed.' }
     case 'cancelled':
       // Back to pending (without the running phrase) so the next event can start a run.
-      return { final: 'cancelled', state: 'pending', description: 'Full CI was cancelled. Push again or add turngate:run.' }
+      return { final: 'cancelled', state: 'pending', description: 'Full CI was cancelled. Push again or comment /turngate run.' }
     default:
       throw new Error(`Input "job_status" must be the value of \${{ job.status }}, got "${status}".`)
   }

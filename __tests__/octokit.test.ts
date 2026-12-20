@@ -14,6 +14,7 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
       updateComment: vi.fn(async () => ({})),
       removeLabel: vi.fn(async () => ({})),
     },
+    reactions: { createForIssueComment: vi.fn(async () => ({})) },
     checks: { listForRef: vi.fn(async () => ({ data: data.checks })) },
     repos: {
       listCommitStatusesForRef: vi.fn(async () => ({ data: data.statuses })),
@@ -45,17 +46,19 @@ describe('createApi', () => {
       pull: {
         number: 3,
         draft: undefined,
-        head: { sha: 's' },
+        head: { sha: 's', repo: { full_name: 'o/r' } },
         labels: [{ name: 'x' }],
         requested_reviewers: [{ login: 'Copilot', type: 'Bot' }, { login: 'alice', type: 'User' }],
       },
     })
-    expect(await api.getPull(3)).toEqual({ number: 3, draft: false, headSha: 's', labels: ['x'], requestedBots: ['Copilot'] })
+    expect(await api.getPull(3)).toEqual({ number: 3, draft: false, headSha: 's', labels: ['x'], fromFork: false, requestedBots: ['Copilot'] })
   })
 
   it('getPull handles a missing reviewer list', async () => {
-    const { api } = fakeOctokit({ pull: { number: 3, draft: true, head: { sha: 's' }, labels: [], requested_reviewers: null } })
-    expect((await api.getPull(3)).requestedBots).toEqual([])
+    const { api } = fakeOctokit({ pull: { number: 3, draft: true, head: { sha: 's', repo: null }, labels: [], requested_reviewers: null } })
+    const pull = await api.getPull(3)
+    expect(pull.requestedBots).toEqual([])
+    expect(pull.fromFork).toBe(true)
   })
 
   it('listReviews maps users and missing fields', async () => {
@@ -171,6 +174,8 @@ describe('createApi', () => {
     const { api, rest, request } = fakeOctokit()
     await api.removeLabel(4, 'turngate:run')
     expect(rest.issues.removeLabel).toHaveBeenCalledWith({ owner: 'o', repo: 'r', issue_number: 4, name: 'turngate:run' })
+    await api.reactToComment(8, 'rocket')
+    expect(rest.reactions.createForIssueComment).toHaveBeenCalledWith({ owner: 'o', repo: 'r', comment_id: 8, content: 'rocket' })
     await api.requestCopilotReview(4)
     expect(request).toHaveBeenCalledWith('POST /repos/{owner}/{repo}/pulls/{pull_number}/copilot-code-review', {
       owner: 'o',

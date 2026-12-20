@@ -25,7 +25,6 @@ Everything is optional. Most people set nothing.
 |---|---|---|---|
 | `ai_reviewers` | input | AI reviewers to wait for, e.g. `coderabbitai, copilot`. `none` never waits. | `auto` (detected) |
 | `ignore_paths` | input | Changes only to these files never need full CI again. | `**/*.md, docs/**` |
-| `review_command` | input | Comment to post once per new commit for a reviewer that only reviews when asked, e.g. `@coderabbitai review`. | none |
 | `job_status` | input | Report step only: `${{ job.status }}`. | |
 | `run` | output | `true` when the round is over and full CI should run. | |
 | `reason` | output | One line saying why. | |
@@ -160,7 +159,7 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 
 ## Reviewer setup
 
-- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then set `review_command: "@coderabbitai review"` so TurnGate asks once per new commit. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
+- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
 - **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.

@@ -31,7 +31,6 @@ export interface GitHubApi {
   requestCopilotReview(n: number): Promise<void>
   /** PR conversation comments, oldest first. */
   listComments(n: number): Promise<IssueComment[]>
-  deleteComment(id: number): Promise<void>
 }
 
 export interface IssueComment {

@@ -24686,12 +24686,10 @@ function parseConfig(input) {
   else aiReviewers = [...new Set(splitList(reviewersRaw).map(normalizeLogin))];
   const ignoreRaw = input("ignore_paths");
   const jobStatus = input("job_status").trim();
-  const reviewCommand = input("review_command").trim();
   return {
     aiReviewers,
     ignorePaths: ignoreRaw.trim() === "" ? [] : splitList(ignoreRaw),
-    jobStatus: jobStatus === "" ? void 0 : jobStatus,
-    reviewCommand: reviewCommand === "" ? void 0 : reviewCommand
+    jobStatus: jobStatus === "" ? void 0 : jobStatus
   };
 }
 
@@ -24821,9 +24819,6 @@ function createApi(octokit, owner, repo) {
     async listComments(n) {
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 });
       return comments.map((c) => ({ id: c.id, login: c.user?.login ?? "", userType: c.user?.type ?? "User", body: c.body ?? "" }));
-    },
-    async deleteComment(id) {
-      await octokit.rest.issues.deleteComment({ ...base, comment_id: id });
     },
     async createComment(n, body) {
       const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body });
@@ -25185,16 +25180,6 @@ async function gatherFacts(api, prNumber, config, log, pull) {
     changedSinceLastPass: changed
   };
 }
-var ASK_MARKER = "<!-- turngate:ask";
-async function askForReview(api, prNumber, command, headSha) {
-  const tag = `${ASK_MARKER} ${headSha} -->`;
-  const asks = (await api.listComments(prNumber)).filter((c) => c.body.includes(ASK_MARKER));
-  if (asks.some((c) => c.body.includes(tag))) return;
-  for (const c of asks) await api.deleteComment(c.id);
-  await api.createComment(prNumber, `${command}
-
-${tag}`);
-}
 async function upsertComment(api, prNumber, body, createIfMissing) {
   const existing = await api.findComment(prNumber, COMMENT_MARKER);
   if (existing) {
@@ -25257,10 +25242,6 @@ async function gate(api, ctx, config, log, facts, prNumber, sha) {
   const copilotRequested = facts.requestedBots.some((b) => sameReviewer("copilot", b));
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, "request a Copilot review", () => api.requestCopilotReview(prNumber));
-  }
-  if (!decision.run && decision.waitingFor.length > 0 && config.reviewCommand !== void 0) {
-    const command = config.reviewCommand;
-    await attempt(log, "post the review request", () => askForReview(api, prNumber, command, facts.headSha));
   }
   return { run: decision.run, reason: decision.reason, open: decision.open, sha };
 }

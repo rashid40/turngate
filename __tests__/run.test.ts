@@ -73,7 +73,6 @@ function fakeApi(o: FakeOptions = {}) {
     reactToComment: vi.fn(async () => undefined),
     requestCopilotReview: vi.fn(async () => undefined),
     listComments: vi.fn(async () => o.comments ?? []),
-    deleteComment: vi.fn(async () => undefined),
   } satisfies GitHubApi
   return api
 }
@@ -219,33 +218,6 @@ describe('runGate: real-world cases', () => {
     const r = await runGate(api, ctx(), config({ ai_reviewers: 'coderabbitai' }), log())
     expect(r.run).toBe(false)
     expect(r.reason).toContain('Waiting for coderabbitai')
-  })
-})
-
-describe('runGate: review command', () => {
-  const waiting = { reviews: [bot('coderabbitai[bot]', OLD)] }
-
-  it('posts the review command once per commit and replaces the old request', async () => {
-    const api = fakeApi({ ...waiting, comments: [{ id: 4, login: 'github-actions[bot]', userType: 'Bot', body: '@coderabbitai review\n\n<!-- turngate:ask old -->' }] })
-    await runGate(api, ctx(), config({ review_command: '@coderabbitai review' }), log())
-    expect(api.deleteComment).toHaveBeenCalledWith(4)
-    expect(api.createComment).toHaveBeenCalledWith(7, `@coderabbitai review\n\n<!-- turngate:ask ${HEAD} -->`)
-  })
-
-  it('does not ask twice for the same commit', async () => {
-    const api = fakeApi({ ...waiting, comments: [{ id: 4, login: 'x', userType: 'Bot', body: `<!-- turngate:ask ${HEAD} -->` }] })
-    await runGate(api, ctx(), config({ review_command: '@coderabbitai review' }), log())
-    expect(api.deleteComment).not.toHaveBeenCalled()
-    expect(api.createComment).toHaveBeenCalledTimes(1) // only the TurnGate comment
-  })
-
-  it('does not ask when nobody is missing or when no command is set', async () => {
-    const done = fakeApi({ reviews: [bot('coderabbitai[bot]')], threads: [thread()] })
-    await runGate(done, ctx(), config({ review_command: '@coderabbitai review' }), log())
-    expect(done.listComments).toHaveBeenCalledTimes(1) // only while gathering facts
-    const off = fakeApi(waiting)
-    await runGate(off, ctx(), config(), log())
-    expect(off.createComment).toHaveBeenCalledTimes(1)
   })
 })
 

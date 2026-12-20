@@ -174,9 +174,6 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
       return comments.map((c) => ({ id: c.id, login: c.user?.login ?? '', userType: c.user?.type ?? 'User', body: c.body ?? '' }))
     },
 
-    async deleteComment(id) {
-      await octokit.rest.issues.deleteComment({ ...base, comment_id: id })
-    },
 
     async createComment(n, body) {
       const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body })

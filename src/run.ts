@@ -97,21 +97,6 @@ export async function gatherFacts(
   }
 }
 
-/** Hidden marker on the review request comment; it carries the commit it was posted for. */
-export const ASK_MARKER = '<!-- turngate:ask'
-
-/**
- * Posts the configured review command once for the head commit, for reviewers
- * that only review when asked. The previous request is deleted to keep the PR tidy.
- */
-async function askForReview(api: GitHubApi, prNumber: number, command: string, headSha: string): Promise<void> {
-  const tag = `${ASK_MARKER} ${headSha} -->`
-  const asks = (await api.listComments(prNumber)).filter((c) => c.body.includes(ASK_MARKER))
-  if (asks.some((c) => c.body.includes(tag))) return
-  for (const c of asks) await api.deleteComment(c.id)
-  await api.createComment(prNumber, `${command}\n\n${tag}`)
-}
-
 /** Creates or edits TurnGate's single PR comment. Never creates one just to say "running". */
 async function upsertComment(api: GitHubApi, prNumber: number, body: string, createIfMissing: boolean): Promise<string | undefined> {
   const existing = await api.findComment(prNumber, COMMENT_MARKER)
@@ -205,11 +190,6 @@ async function gate(
   const copilotRequested = facts.requestedBots.some((b) => sameReviewer('copilot', b))
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, 'request a Copilot review', () => api.requestCopilotReview(prNumber))
-  }
-
-  if (!decision.run && decision.waitingFor.length > 0 && config.reviewCommand !== undefined) {
-    const command = config.reviewCommand
-    await attempt(log, 'post the review request', () => askForReview(api, prNumber, command, facts.headSha))
   }
 
   return { run: decision.run, reason: decision.reason, open: decision.open, sha }

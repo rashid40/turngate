@@ -2,8 +2,6 @@ export interface Config {
   /** Normalized reviewer logins, "auto" to detect them, or [] ("none") to wait for nobody. */
   aiReviewers: 'auto' | string[]
   ignorePaths: string[]
-  /** PR comment to post once per new commit that an AI reviewer has not reviewed, e.g. "@coderabbitai review". */
-  reviewCommand?: string
   /** Set in the report step: the value of `${{ job.status }}`. */
   jobStatus?: string
 }
@@ -46,12 +44,10 @@ export function parseConfig(input: InputReader): Config {
 
   const ignoreRaw = input('ignore_paths')
   const jobStatus = input('job_status').trim()
-  const reviewCommand = input('review_command').trim()
 
   return {
     aiReviewers,
     ignorePaths: ignoreRaw.trim() === '' ? [] : splitList(ignoreRaw),
     jobStatus: jobStatus === '' ? undefined : jobStatus,
-    reviewCommand: reviewCommand === '' ? undefined : reviewCommand,
   }
 }

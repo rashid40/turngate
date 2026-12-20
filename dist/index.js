@@ -24818,7 +24818,14 @@ function createApi(octokit, owner, repo) {
     },
     async listComments(n) {
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 });
-      return comments.map((c) => ({ id: c.id, login: c.user?.login ?? "", userType: c.user?.type ?? "User", body: c.body ?? "" }));
+      return comments.map((c) => ({
+        id: c.id,
+        login: c.user?.login ?? "",
+        userType: c.user?.type ?? "User",
+        body: c.body ?? "",
+        association: c.author_association ?? "NONE",
+        handled: (c.reactions?.rocket ?? 0) + (c.reactions?.confused ?? 0)
+      }));
     },
     async createComment(n, body) {
       const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body });
@@ -25052,6 +25059,10 @@ function collectDoneSignals(headSha, reviews, checkRuns) {
   out.delete("");
   return [...out].sort();
 }
+var TRUSTED_ASSOCIATIONS = /* @__PURE__ */ new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+function unansweredCommands(comments) {
+  return comments.filter((c) => c.handled === 0 && TRUSTED_ASSOCIATIONS.has(c.association) && isRunCommand(c.body));
+}
 var LIMIT_PHRASES = ["review limit reached", "rate limit exceeded"];
 function collectReviewerNotes(checkRuns, comments) {
   const notes = [];
@@ -25137,7 +25148,6 @@ function summarizeJobStatus(status) {
 }
 
 // src/run.ts
-var TRUSTED_ASSOCIATIONS = /* @__PURE__ */ new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 async function attempt(log, what, fn) {
   try {
     await fn();
@@ -25165,7 +25175,8 @@ async function gatherFacts(api, prNumber, config, log, pull) {
     optional(log, "PR comments", () => api.listComments(prNumber))
   ]);
   const reviews = toReviews(rawReviews);
-  return {
+  const queued = pull.fromFork ? [] : unansweredCommands(comments).map((c) => ({ id: c.id, author: c.login }));
+  const facts = {
     isPullRequest: true,
     draft: pull.draft,
     headSha: pull.headSha,
@@ -25177,8 +25188,10 @@ async function gatherFacts(api, prNumber, config, log, pull) {
     openComments: openComments(threads),
     reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === "pending" && current.description.includes(RUNNING_PHRASE),
-    changedSinceLastPass: changed
+    changedSinceLastPass: changed,
+    ...queued[0] ? { commandBy: queued[0].author } : {}
   };
+  return { facts, queued };
 }
 async function upsertComment(api, prNumber, body, createIfMissing) {
   const existing = await api.findComment(prNumber, COMMENT_MARKER);
@@ -25199,14 +25212,14 @@ async function runGate(api, ctx, config, log) {
       `post the "${STATUS_CONTEXT}" status`,
       () => api.setStatus(ctx.sha, "pending", STATUS_CONTEXT, reason, ctx.runUrl)
     );
-    return { run: true, reason, open: [], sha: ctx.sha };
+    return { run: true, reason, open: [], sha: ctx.sha, statusSha: ctx.sha };
   }
   return gate(api, ctx, config, log, await gatherFacts(api, ctx.prNumber, config, log), ctx.prNumber, ctx.sha);
 }
 async function runCommand(api, ctx, config, log) {
   const skip = (reason) => {
     log.info(reason);
-    return { run: false, reason, open: [], sha: ctx.sha };
+    return { run: false, reason, open: [], sha: ctx.sha, statusSha: ctx.sha };
   };
   if (ctx.prNumber === void 0 || ctx.command === void 0) return skip(`Not a ${RUN_COMMAND} comment on a PR: nothing to do.`);
   const { command, prNumber } = ctx;
@@ -25217,13 +25230,16 @@ async function runCommand(api, ctx, config, log) {
     return skip(refused);
   }
   await attempt(log, "react to the comment", () => api.reactToComment(command.commentId, "rocket"));
-  const facts = { ...await gatherFacts(api, prNumber, config, log, pull), commandBy: command.author };
-  return gate(api, ctx, config, log, facts, prNumber, facts.headSha);
+  const gathered = await gatherFacts(api, prNumber, config, log, pull);
+  const facts = { ...gathered.facts, commandBy: command.author };
+  return gate(api, ctx, config, log, { facts, queued: gathered.queued }, prNumber, facts.headSha);
 }
-async function gate(api, ctx, config, log, facts, prNumber, sha) {
+async function gate(api, ctx, config, log, { facts, queued }, prNumber, sha) {
   const decision = decide(facts, config);
   log.info(`PR #${prNumber} @ ${facts.headSha.slice(0, 7)}: ${decision.reason}`);
-  if (decision.state === "none") return { run: false, reason: decision.reason, open: [], sha };
+  for (const c of queued) await attempt(log, "react to the comment", () => api.reactToComment(c.id, "rocket"));
+  const statusSha = facts.headSha;
+  if (decision.state === "none") return { run: false, reason: decision.reason, open: [], sha, statusSha };
   let commentUrl;
   await attempt(log, "update the TurnGate PR comment", async () => {
     const body = decision.run ? runningComment(facts.headSha, decision.reason) : decision.state === "success" ? finalComment(facts.headSha, "success") : waitingComment(decision, facts.headSha);
@@ -25243,18 +25259,19 @@ async function gate(api, ctx, config, log, facts, prNumber, sha) {
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, "request a Copilot review", () => api.requestCopilotReview(prNumber));
   }
-  return { run: decision.run, reason: decision.reason, open: decision.open, sha };
+  return { run: decision.run, reason: decision.reason, open: decision.open, sha, statusSha };
 }
-async function runReport(api, ctx, config, log, gateRan) {
+async function runReport(api, ctx, config, log, gateRan, statusSha) {
   if (!gateRan) {
     log.info("TurnGate did not start full CI in this job, so its status stands.");
     return;
   }
   const outcome = summarizeJobStatus(config.jobStatus ?? "");
-  const sha = ctx.prNumber === void 0 ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha;
-  log.info(`${outcome.state}: ${outcome.description}`);
+  const head = ctx.prNumber === void 0 ? ctx.sha : (await api.getPull(ctx.prNumber)).headSha;
+  const sha = statusSha ?? head;
+  log.info(`${outcome.state} on ${sha.slice(0, 7)}: ${outcome.description}`);
   let commentUrl;
-  if (ctx.prNumber !== void 0) {
+  if (ctx.prNumber !== void 0 && sha === head) {
     const prNumber = ctx.prNumber;
     await attempt(log, "update the TurnGate PR comment", async () => {
       commentUrl = await upsertComment(api, prNumber, finalComment(sha, outcome.final), false);
@@ -25269,6 +25286,7 @@ async function runReport(api, ctx, config, log, gateRan) {
 
 // src/main.ts
 var RAN_VARIABLE = "TURNGATE_RAN";
+var SHA_VARIABLE = "TURNGATE_STATUS_SHA";
 async function main() {
   try {
     const config = parseConfig((name) => getInput(name));
@@ -25288,11 +25306,12 @@ async function main() {
     };
     const log = { info, warning };
     if (config.jobStatus !== void 0) {
-      await runReport(api, eventContext, config, log, process.env[RAN_VARIABLE] !== "false");
+      await runReport(api, eventContext, config, log, process.env[RAN_VARIABLE] !== "false", process.env[SHA_VARIABLE] || void 0);
       return;
     }
     const result2 = await runGate(api, eventContext, config, log);
     exportVariable(RAN_VARIABLE, result2.run ? "true" : "false");
+    exportVariable(SHA_VARIABLE, result2.statusSha);
     setOutput("run", result2.run ? "true" : "false");
     setOutput("reason", result2.reason);
     setOutput("open_comments", JSON.stringify(result2.open));

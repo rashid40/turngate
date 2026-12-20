@@ -157,12 +157,12 @@ describe('github helpers', () => {
         { name: 'Sonar', appSlug: 'sonar', status: 'completed', conclusion: 'success', title: 'ok' },
       ],
       [
-        { id: 1, login: 'coderabbitai[bot]', userType: 'Bot', body: '## Review limit reached' },
-        { id: 2, login: 'greptile[bot]', userType: 'Bot', body: '<b>Rate limit exceeded</b>' },
-        { id: 3, login: 'other[bot]', userType: 'Bot', body: 'Review limit reached' },
-        { id: 4, login: 'other[bot]', userType: 'Bot', body: 'Review done' },
-        { id: 5, login: 'alice', userType: 'User', body: 'review limit reached' },
-        { id: 6, login: 'sonar[bot]', userType: 'Bot', body: '<!-- review limit reached -->Adds rate limiting' },
+        { id: 1, login: 'coderabbitai[bot]', userType: 'Bot', body: '## Review limit reached', association: 'NONE', handled: 0 },
+        { id: 2, login: 'greptile[bot]', userType: 'Bot', body: '<b>Rate limit exceeded</b>', association: 'NONE', handled: 0 },
+        { id: 3, login: 'other[bot]', userType: 'Bot', body: 'Review limit reached', association: 'NONE', handled: 0 },
+        { id: 4, login: 'other[bot]', userType: 'Bot', body: 'Review done', association: 'NONE', handled: 0 },
+        { id: 5, login: 'alice', userType: 'User', body: 'review limit reached', association: 'NONE', handled: 0 },
+        { id: 6, login: 'sonar[bot]', userType: 'Bot', body: '<!-- review limit reached -->Adds rate limiting', association: 'NONE', handled: 0 },
       ],
     )
     expect(notes).toEqual([
@@ -378,7 +378,46 @@ describe('runGate: /turngate run comments', () => {
   })
 })
 
+describe('runGate: lost /turngate run comments', () => {
+  const lost = (overrides: Partial<IssueComment> = {}): IssueComment => ({
+    id: 21,
+    login: 'rashid',
+    userType: 'User',
+    body: '/turngate run',
+    association: 'OWNER',
+    handled: 0,
+    ...overrides,
+  })
+
+  it('the next run picks up an unanswered command and marks it handled', async () => {
+    const api = fakeApi({ reviews: [bot('coderabbitai[bot]', OLD)], comments: [lost(), lost({ id: 22, handled: 1 }), lost({ id: 23, association: 'NONE' })] })
+    const r = await runGate(api, ctx(), config(), log())
+    expect(r.run).toBe(true)
+    expect(r.reason).toBe('/turngate run by @rashid: running full CI.')
+    expect(api.reactToComment).toHaveBeenCalledTimes(1)
+    expect(api.reactToComment).toHaveBeenCalledWith(21, 'rocket')
+  })
+
+  it('ignores unanswered commands on fork PRs', async () => {
+    const api = fakeApi({ fromFork: true, reviews: [bot('coderabbitai[bot]', OLD)], comments: [lost()] })
+    expect((await runGate(api, ctx(), config(), log())).run).toBe(false)
+    expect(api.reactToComment).not.toHaveBeenCalled()
+  })
+
+  it('returns the commit the status was posted on', async () => {
+    const r = await runGate(fakeApi(), ctx(), config(), log())
+    expect(r).toMatchObject({ sha: 'merge', statusSha: HEAD })
+  })
+})
+
 describe('runReport', () => {
+  it('posts on the commit that ran, and leaves the comment alone once a newer commit exists', async () => {
+    const api = fakeApi({ existingComment: { id: 3, body: 'x', url: 'https://x/c' } })
+    await runReport(api, ctx(), config({ job_status: 'cancelled' }), log(), true, OLD)
+    expect(api.setStatus).toHaveBeenCalledWith(OLD, 'pending', STATUS_CONTEXT, expect.stringContaining('cancelled'), 'https://run')
+    expect(api.updateComment).not.toHaveBeenCalled()
+  })
+
   it('does nothing when the gate did not start full CI', async () => {
     const api = fakeApi()
     await runReport(api, ctx(), config({ job_status: 'success' }), log(), false)

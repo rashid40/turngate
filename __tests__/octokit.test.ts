@@ -177,12 +177,18 @@ describe('createApi', () => {
     const { api } = fakeOctokit({
       issueComments: [
         { id: 1, body: null, user: null },
-        { id: 2, body: 'hi', user: { login: 'coderabbitai[bot]', type: 'Bot' } },
+        {
+          id: 2,
+          body: 'hi',
+          user: { login: 'coderabbitai[bot]', type: 'Bot' },
+          author_association: 'NONE',
+          reactions: { rocket: 1, confused: 1 },
+        },
       ],
     })
     expect(await api.listComments(1)).toEqual([
-      { id: 1, login: '', userType: 'User', body: '' },
-      { id: 2, login: 'coderabbitai[bot]', userType: 'Bot', body: 'hi' },
+      { id: 1, login: '', userType: 'User', body: '', association: 'NONE', handled: 0 },
+      { id: 2, login: 'coderabbitai[bot]', userType: 'Bot', body: 'hi', association: 'NONE', handled: 2 },
     ])
   })
 

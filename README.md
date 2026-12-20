@@ -79,13 +79,13 @@ permissions:
   statuses: write                 # the turngate check
   checks: read                    # see when a reviewer's check finished
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
-
 jobs:
   build:
     # other PR comments skip the job, which costs nothing
     if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
+    concurrency:                    # on the job, not the workflow: see the FAQ
+      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}   # only a new push cancels
     runs-on: ubuntu-latest
     steps:
       - id: turngate                       # ① first step
@@ -174,6 +174,14 @@ GitHub runs comment-triggered workflows on the default branch, so that job is li
 
 **What do the short runs cost?**
 On private repos GitHub bills each job at least 1 minute, so a skipped run costs about 1 minute instead of your full pipeline. On public repos Actions is free.
+
+**Can I just use `cancel-in-progress: true`?**
+Not on its own. Every PR event joins the concurrency group: a review, a label, even a "thanks" comment whose job is skipped. With plain `cancel-in-progress: true`, any of them kills the full CI that is running, and you pay for it again. Without cancelling, GitHub keeps only one waiting run per group and drops the older one, so a waiting `/turngate run` can be lost.
+The Quick start avoids both: the group is set on the **job**, so skipped jobs never join it, and it cancels **only when new commits are pushed** (`synchronize`), when the running commit is out of date anyway. TurnGate also covers what is left:
+- A cancelled run sets `turngate` back to pending on the commit that ran, not on the new one, and the new push is judged as usual.
+- A `/turngate run` that GitHub dropped is picked up by the next run: TurnGate looks for commands it never answered with 🚀.
+
+Comment runs use the workflow file from your default branch, so change it there.
 
 **Pull requests from forks?**
 GitHub gives fork PRs a read-only token, so TurnGate can't post its check or comment there. It logs a warning and the job goes on. If you get many fork PRs, don't make `turngate` required.

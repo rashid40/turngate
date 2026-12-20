@@ -1,4 +1,4 @@
-import { normalizeLogin } from './config.js'
+import { isRunCommand, normalizeLogin } from './config.js'
 import { normalizeSignal, sameReviewer, type OpenComment, type Review, type ReviewerNote } from './decide.js'
 
 /**
@@ -38,6 +38,10 @@ export interface IssueComment {
   login: string
   userType: string
   body: string
+  /** The author's relation to the repo, e.g. "OWNER". */
+  association: string
+  /** How many 🚀 and 😕 reactions it has: TurnGate's way of marking a command as handled. */
+  handled: number
 }
 
 export interface PullInfo {
@@ -123,6 +127,18 @@ export function collectDoneSignals(headSha: string, reviews: readonly Review[], 
   }
   out.delete('')
   return [...out].sort()
+}
+
+/** Only people with write access can start full CI from a comment. */
+export const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+
+/**
+ * `/turngate run` comments from trusted people that TurnGate never answered.
+ * GitHub keeps only one queued run per concurrency group and drops the older
+ * one, so a command can be lost; the next run picks it up from here.
+ */
+export function unansweredCommands(comments: readonly IssueComment[]): IssueComment[] {
+  return comments.filter((c) => c.handled === 0 && TRUSTED_ASSOCIATIONS.has(c.association) && isRunCommand(c.body))
 }
 
 /** Phrases reviewers post when they are out of quota. */

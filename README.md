@@ -52,7 +52,7 @@ steps:
       REASON: ${{ steps.turngate.outputs.reason }}
 ```
 
-There is no wait time to set. TurnGate has no timers: it reacts to pushes, reviews, the `/turngate run` comment and the `turngate:run` label.
+There is no wait time to set. TurnGate has no timers: it reacts to pushes, reviews, finished reviewer checks, the `/turngate run` comment and the `turngate:run` label.
 
 ## Quick start
 
@@ -70,6 +70,8 @@ on:
     types: [submitted]
   issue_comment:                  # someone commented /turngate run
     types: [created]
+  check_run:                      # an AI reviewer's check finished (CodeRabbit posts no review when it finds nothing)
+    types: [completed]
 
 permissions:
   contents: read
@@ -79,10 +81,12 @@ permissions:
 
 jobs:
   build:
-    # other PR comments skip the job, which costs nothing
-    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
+    # other PR comments, and checks outside PRs, skip the job, which costs nothing
+    if: >-
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))) &&
+      (github.event_name != 'check_run' || github.event.check_run.pull_requests[0])
     concurrency:                    # on the job, not the workflow: see the FAQ
-      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || github.ref }}
       cancel-in-progress: ${{ github.event.action == 'synchronize' }}   # only a new push cancels
     runs-on: ubuntu-latest
     steps:
@@ -157,7 +161,7 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 
 ## Reviewer setup
 
-- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
+- **CodeRabbit:** works as is when it reviews every push. When it finds nothing, it posts no GitHub review and only finishes its check; the `check_run` trigger in the Quick start is what lets TurnGate notice that. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
 - **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.
@@ -179,7 +183,7 @@ The Quick start avoids both: the group is set on the **job**, so skipped jobs ne
 - A cancelled run sets `turngate` back to pending on the commit that ran, not on the new one, and the new push is judged as usual.
 - A `/turngate run` that GitHub dropped is picked up by the next run: TurnGate looks for commands it never answered with 🚀.
 
-Comment runs use the workflow file from your default branch, so change it there.
+Comment and check runs use the workflow file from your default branch, so change it there.
 
 **What if we stop using an AI reviewer?**
 With `auto`, a bot you removed still counts while it appears in the last 10 merged PRs, so TurnGate keeps waiting for it on new PRs. Set `ai_reviewers` to the bots you still use (or comment `/turngate run`) until those 10 PRs have gone by.
@@ -202,9 +206,11 @@ Put TurnGate in its own small job and make the others wait for it. Keep `on:` an
 ```yaml
 jobs:
   gate:
-    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))
+    if: >-
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/turngate run'))) &&
+      (github.event_name != 'check_run' || github.event.check_run.pull_requests[0])
     concurrency:
-      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      group: ci-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || github.ref }}
       cancel-in-progress: ${{ github.event.action == 'synchronize' }}
     runs-on: ubuntu-latest
     outputs:

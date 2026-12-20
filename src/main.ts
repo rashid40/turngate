@@ -16,8 +16,12 @@ async function main(): Promise<void> {
     const ctx = github.context
     const api = createApi(github.getOctokit(token), ctx.repo.owner, ctx.repo.repo)
 
-    // pull_request and pull_request_review carry the PR; issue_comment carries it as an issue.
-    const pr = ctx.payload.pull_request as { number?: number } | undefined
+    // pull_request and pull_request_review carry the PR; issue_comment carries it as an issue;
+    // check_run lists the same-repo PRs whose head the check ran on.
+    const pr = (ctx.payload.pull_request ??
+      (ctx.payload.check_run as { pull_requests?: { number?: number }[] } | undefined)?.pull_requests?.[0]) as
+      | { number?: number }
+      | undefined
     const issue = ctx.payload.issue as { number?: number; pull_request?: unknown } | undefined
     const comment = ctx.payload.comment as
       | { id: number; body?: string; user?: { login?: string }; author_association?: string }

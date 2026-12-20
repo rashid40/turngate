@@ -31,6 +31,7 @@ export function facts(overrides: Partial<Facts> = {}): Facts {
     requestedBots: [],
     doneSignals: reviews.filter((r) => r.commitId === headSha).map((r) => r.reviewer),
     openComments: [],
+    reviewerNotes: [],
     alreadyRunning: false,
     changedSinceLastPass: null,
     ...overrides,

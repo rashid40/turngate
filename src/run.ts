@@ -1,7 +1,14 @@
 import { RUN_COMMAND, RUN_LABEL, STATUS_CONTEXT, type Config } from './config.js'
 import { COMMENT_MARKER, finalComment, runningComment, waitingComment } from './comment.js'
 import { decide, RUNNING_PHRASE, sameReviewer, type Decision, type Facts, type OpenComment } from './decide.js'
-import { changedSinceLastPass, collectDoneSignals, openComments, toReviews, type GitHubApi } from './github.js'
+import {
+  changedSinceLastPass,
+  collectDoneSignals,
+  collectReviewerNotes,
+  openComments,
+  toReviews,
+  type GitHubApi,
+} from './github.js'
 import { summarizeJobStatus } from './report.js'
 
 export interface EventContext {
@@ -64,13 +71,14 @@ export async function gatherFacts(
   pull?: Awaited<ReturnType<GitHubApi['getPull']>>,
 ): Promise<Facts> {
   pull ??= await api.getPull(prNumber)
-  const [rawReviews, threads, recentBots, checkRuns, changed, current] = await Promise.all([
+  const [rawReviews, threads, recentBots, checkRuns, changed, current, comments] = await Promise.all([
     api.listReviews(prNumber),
     api.listReviewThreads(prNumber),
     config.aiReviewers === 'auto' ? optional(log, 'recent PR reviewers', () => api.listRecentReviewerBots()) : Promise.resolve([]),
     optional(log, 'check runs (add "checks: read")', () => api.listCheckRuns(pull.headSha)),
     changedSinceLastPass(api, prNumber, pull.headSha, STATUS_CONTEXT),
     api.getStatus(pull.headSha, STATUS_CONTEXT),
+    optional(log, 'PR comments', () => api.listComments(prNumber)),
   ])
   const reviews = toReviews(rawReviews)
   return {
@@ -83,9 +91,25 @@ export async function gatherFacts(
     requestedBots: pull.requestedBots,
     doneSignals: collectDoneSignals(pull.headSha, reviews, checkRuns),
     openComments: openComments(threads),
+    reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === 'pending' && current.description.includes(RUNNING_PHRASE),
     changedSinceLastPass: changed,
   }
+}
+
+/** Hidden marker on the review request comment; it carries the commit it was posted for. */
+export const ASK_MARKER = '<!-- turngate:ask'
+
+/**
+ * Posts the configured review command once for the head commit, for reviewers
+ * that only review when asked. The previous request is deleted to keep the PR tidy.
+ */
+async function askForReview(api: GitHubApi, prNumber: number, command: string, headSha: string): Promise<void> {
+  const tag = `${ASK_MARKER} ${headSha} -->`
+  const asks = (await api.listComments(prNumber)).filter((c) => c.body.includes(ASK_MARKER))
+  if (asks.some((c) => c.body.includes(tag))) return
+  for (const c of asks) await api.deleteComment(c.id)
+  await api.createComment(prNumber, `${command}\n\n${tag}`)
 }
 
 /** Creates or edits TurnGate's single PR comment. Never creates one just to say "running". */
@@ -181,6 +205,11 @@ async function gate(
   const copilotRequested = facts.requestedBots.some((b) => sameReviewer('copilot', b))
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, 'request a Copilot review', () => api.requestCopilotReview(prNumber))
+  }
+
+  if (!decision.run && decision.waitingFor.length > 0 && config.reviewCommand !== undefined) {
+    const command = config.reviewCommand
+    await attempt(log, 'post the review request', () => askForReview(api, prNumber, command, facts.headSha))
   }
 
   return { run: decision.run, reason: decision.reason, open: decision.open, sha }

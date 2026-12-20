@@ -73,6 +73,22 @@ describe('decide: review round', () => {
     expect(d.reason).toBe('2 AI comments open.')
   })
 
+  it('adds notes only for reviewers still missing, and links review summaries', () => {
+    const d = decide(
+      facts({
+        reviews: [review({ commitId: OLD, summaryUrl: 'https://x/r1' }), review({ commitId: OLD })],
+        reviewerNotes: [
+          { reviewer: 'coderabbitai', note: 'Skipped.' },
+          { reviewer: 'other', note: 'Not waited for.' },
+        ],
+      }),
+      config(),
+    )
+    expect(d.notes).toEqual([{ reviewer: 'coderabbitai', note: 'Skipped.' }])
+    expect(d.summaries).toEqual([{ reviewer: 'coderabbitai', url: 'https://x/r1' }])
+    expect(d.reason).toBe('Waiting for coderabbitai to review the latest commit. coderabbitai may not review it by itself.')
+  })
+
   it('reports both open comments and missing reviews', () => {
     const d = decide(facts({ reviews: [review({ commitId: OLD })], openComments: [comment()] }), config())
     expect(d.reason).toBe('1 AI comment open, waiting for coderabbitai to review the latest commit.')

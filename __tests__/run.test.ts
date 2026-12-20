@@ -4,11 +4,14 @@ import { COMMENT_MARKER } from '../src/comment.js'
 import {
   changedSinceLastPass,
   collectDoneSignals,
+  collectReviewerNotes,
+  isAddressed,
   MAX_COMMITS_TO_SCAN,
   openComments,
   summarize,
   toReviews,
   type GitHubApi,
+  type IssueComment,
   type PrComment,
   type RawCheckRun,
   type RawReview,
@@ -34,6 +37,7 @@ interface FakeOptions {
   fromFork?: boolean
   setStatusError?: Error
   commentError?: Error
+  comments?: IssueComment[]
 }
 
 function fakeApi(o: FakeOptions = {}) {
@@ -68,6 +72,8 @@ function fakeApi(o: FakeOptions = {}) {
     removeLabel: vi.fn(async () => undefined),
     reactToComment: vi.fn(async () => undefined),
     requestCopilotReview: vi.fn(async () => undefined),
+    listComments: vi.fn(async () => o.comments ?? []),
+    deleteComment: vi.fn(async () => undefined),
   } satisfies GitHubApi
   return api
 }
@@ -86,6 +92,8 @@ const bot = (login: string, commitId: string | null = HEAD, state = 'COMMENTED')
   userType: 'Bot',
   commitId,
   state,
+  body: '',
+  url: '',
 })
 
 const thread = (overrides: Partial<RawThread> = {}): RawThread => ({
@@ -113,10 +121,10 @@ describe('github helpers', () => {
       HEAD,
       toReviews([bot('copilot-pull-request-reviewer[bot]'), bot('old', OLD)]),
       [
-        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success' },
-        { name: 'Sonar', appSlug: 'sonar', status: 'in_progress', conclusion: null },
-        { name: 'Qodo', appSlug: 'qodo', status: 'completed', conclusion: 'skipped' },
-        { name: '', appSlug: '', status: 'completed', conclusion: 'neutral' },
+        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success', title: null },
+        { name: 'Sonar', appSlug: 'sonar', status: 'in_progress', conclusion: null, title: null },
+        { name: 'Qodo', appSlug: 'qodo', status: 'completed', conclusion: 'skipped', title: null },
+        { name: '', appSlug: '', status: 'completed', conclusion: 'neutral', title: null },
       ],
     )
     expect(got).toEqual(['coderabbit', 'coderabbitai', 'copilot-pull-request-reviewer'])
@@ -127,6 +135,42 @@ describe('github helpers', () => {
     expect(got).toHaveLength(2)
     expect(got[0]).toEqual({ author: 'coderabbitai', path: 'src/a.ts', line: 4, url: 'https://x/t', summary: 'Handle null' })
     expect(got[1]?.author).toBe('copilot')
+  })
+
+  it('openComments drops comments the reviewer marked as addressed', () => {
+    const addressed = thread({ body: 'Use <\n\n<!-- x -->\n\n✅ Addressed in commit 762b1b9' })
+    expect(openComments([thread(), addressed])).toHaveLength(1)
+    expect(isAddressed('Addressed in commits abc1234 to def5678')).toBe(true)
+    expect(isAddressed('This should be addressed in commit messages')).toBe(false)
+  })
+
+  it('toReviews keeps a link to reviews that have summary text', () => {
+    const got = toReviews([{ ...bot('a[bot]'), body: 'Actionable comments posted: 2', url: 'https://x/r' }, { ...bot('b[bot]'), body: ' ', url: 'https://x/s' }])
+    expect(got[0]?.summaryUrl).toBe('https://x/r')
+    expect(got[1]?.summaryUrl).toBeUndefined()
+  })
+
+  it('collectReviewerNotes reads skipped checks and quota messages', () => {
+    const notes = collectReviewerNotes(
+      [
+        { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'skipped', title: 'Review skipped: manual review required' },
+        { name: 'Qodo', appSlug: 'qodo', status: 'completed', conclusion: 'cancelled', title: null },
+        { name: 'Sonar', appSlug: 'sonar', status: 'completed', conclusion: 'success', title: 'ok' },
+      ],
+      [
+        { id: 1, login: 'coderabbitai[bot]', userType: 'Bot', body: '## Review limit reached' },
+        { id: 2, login: 'greptile[bot]', userType: 'Bot', body: '<b>Rate limit exceeded</b>' },
+        { id: 3, login: 'other[bot]', userType: 'Bot', body: 'Review limit reached' },
+        { id: 4, login: 'other[bot]', userType: 'Bot', body: 'Review done' },
+        { id: 5, login: 'alice', userType: 'User', body: 'review limit reached' },
+        { id: 6, login: 'sonar[bot]', userType: 'Bot', body: '<!-- review limit reached -->Adds rate limiting' },
+      ],
+    )
+    expect(notes).toEqual([
+      { reviewer: 'coderabbitai', note: 'Review skipped: manual review required' },
+      { reviewer: 'qodo', note: 'Its check on this commit was cancelled.' },
+      { reviewer: 'greptile', note: 'It says it has hit its review limit for now.' },
+    ])
   })
 
   it('summarize strips markup and shortens', () => {
@@ -171,10 +215,37 @@ describe('github helpers', () => {
 
 describe('runGate: real-world cases', () => {
   it('a skipped CodeRabbit check (repo not reviewed) does not end the round', async () => {
-    const api = fakeApi({ checkRuns: [{ name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'skipped' }] })
+    const api = fakeApi({ checkRuns: [{ name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'skipped', title: null }] })
     const r = await runGate(api, ctx(), config({ ai_reviewers: 'coderabbitai' }), log())
     expect(r.run).toBe(false)
     expect(r.reason).toContain('Waiting for coderabbitai')
+  })
+})
+
+describe('runGate: review command', () => {
+  const waiting = { reviews: [bot('coderabbitai[bot]', OLD)] }
+
+  it('posts the review command once per commit and replaces the old request', async () => {
+    const api = fakeApi({ ...waiting, comments: [{ id: 4, login: 'github-actions[bot]', userType: 'Bot', body: '@coderabbitai review\n\n<!-- turngate:ask old -->' }] })
+    await runGate(api, ctx(), config({ review_command: '@coderabbitai review' }), log())
+    expect(api.deleteComment).toHaveBeenCalledWith(4)
+    expect(api.createComment).toHaveBeenCalledWith(7, `@coderabbitai review\n\n<!-- turngate:ask ${HEAD} -->`)
+  })
+
+  it('does not ask twice for the same commit', async () => {
+    const api = fakeApi({ ...waiting, comments: [{ id: 4, login: 'x', userType: 'Bot', body: `<!-- turngate:ask ${HEAD} -->` }] })
+    await runGate(api, ctx(), config({ review_command: '@coderabbitai review' }), log())
+    expect(api.deleteComment).not.toHaveBeenCalled()
+    expect(api.createComment).toHaveBeenCalledTimes(1) // only the TurnGate comment
+  })
+
+  it('does not ask when nobody is missing or when no command is set', async () => {
+    const done = fakeApi({ reviews: [bot('coderabbitai[bot]')], threads: [thread()] })
+    await runGate(done, ctx(), config({ review_command: '@coderabbitai review' }), log())
+    expect(done.listComments).toHaveBeenCalledTimes(1) // only while gathering facts
+    const off = fakeApi(waiting)
+    await runGate(off, ctx(), config(), log())
+    expect(off.createComment).toHaveBeenCalledTimes(1)
   })
 })
 

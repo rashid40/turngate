@@ -1,5 +1,5 @@
 import { normalizeLogin } from './config.js'
-import { normalizeSignal, type OpenComment, type Review } from './decide.js'
+import { normalizeSignal, sameReviewer, type OpenComment, type Review, type ReviewerNote } from './decide.js'
 
 /**
  * The small slice of the GitHub API that TurnGate uses.
@@ -29,6 +29,16 @@ export interface GitHubApi {
   /** Adds a reaction to a PR conversation comment. */
   reactToComment(commentId: number, content: 'rocket' | 'confused'): Promise<void>
   requestCopilotReview(n: number): Promise<void>
+  /** PR conversation comments, oldest first. */
+  listComments(n: number): Promise<IssueComment[]>
+  deleteComment(id: number): Promise<void>
+}
+
+export interface IssueComment {
+  id: number
+  login: string
+  userType: string
+  body: string
 }
 
 export interface PullInfo {
@@ -47,6 +57,9 @@ export interface RawReview {
   userType: string
   commitId: string | null
   state: string
+  /** Review summary text; may be empty. */
+  body: string
+  url: string
 }
 
 export interface RawThread {
@@ -66,6 +79,8 @@ export interface RawCheckRun {
   status: string
   /** "success", "skipped", ... once completed, else null. */
   conclusion: string | null
+  /** Short text the check shows, e.g. "Review skipped: manual review required". */
+  title: string | null
 }
 
 /** Check conclusions that mean the reviewer did not actually review. */
@@ -93,6 +108,7 @@ export function toReviews(raw: readonly RawReview[]): Review[] {
       isBot: r.userType === 'Bot',
       commitId: r.commitId as string,
       state: r.state,
+      ...(r.body.trim() !== '' && r.url !== '' ? { summaryUrl: r.url } : {}),
     }))
 }
 
@@ -108,6 +124,33 @@ export function collectDoneSignals(headSha: string, reviews: readonly Review[], 
   }
   out.delete('')
   return [...out].sort()
+}
+
+/** Phrases reviewers post when they are out of quota. */
+const LIMIT_PHRASES = ['review limit reached', 'rate limit exceeded']
+
+/**
+ * Why a reviewer may never review the head commit on its own: its check on
+ * the head was skipped or cancelled, or it posted that it is out of quota.
+ */
+export function collectReviewerNotes(checkRuns: readonly RawCheckRun[], comments: readonly IssueComment[]): ReviewerNote[] {
+  const notes: ReviewerNote[] = []
+  const add = (reviewer: string, note: string) => {
+    if (reviewer !== '' && !notes.some((n) => sameReviewer(n.reviewer, reviewer))) notes.push({ reviewer, note })
+  }
+  for (const c of checkRuns) {
+    if (c.status === 'completed' && NOT_REVIEWED.has(c.conclusion ?? '')) {
+      add(normalizeSignal(c.appSlug || c.name), c.title?.trim() || `Its check on this commit was ${c.conclusion}.`)
+    }
+  }
+  // The newest comment from each bot decides: a later normal comment means the limit has passed.
+  const latest = new Map<string, IssueComment>()
+  for (const c of comments) if (c.userType === 'Bot') latest.set(normalizeLogin(c.login), c)
+  for (const [login, c] of latest) {
+    const text = cutBlocks(c.body, '<!--', '-->').toLowerCase()
+    if (LIMIT_PHRASES.some((p) => text.includes(p))) add(login, 'It says it has hit its review limit for now.')
+  }
+  return notes
 }
 
 /** Removes every `open ... close` block; an unclosed block runs to the end. */
@@ -148,10 +191,22 @@ export function summarize(body: string, max = 100): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
-/** Conversations that still need attention: not resolved, and the code under them has not changed. */
+/** Text reviewers add to a comment once a later commit fixed it, e.g. CodeRabbit's "✅ Addressed in commit abc1234". */
+const ADDRESSED = /addressed in commits?\s+[0-9a-f]{7,40}/i
+
+/** True when the reviewer itself marked the comment as fixed. */
+export function isAddressed(body: string): boolean {
+  // Only hidden comments are cut: comment text often holds a bare "<", as in "i < items.length".
+  return ADDRESSED.test(cutBlocks(body, '<!--', '-->'))
+}
+
+/**
+ * Conversations that still need attention: not resolved, the code under them
+ * has not changed, and the reviewer has not marked them as addressed.
+ */
 export function openComments(threads: readonly RawThread[]): OpenComment[] {
   return threads
-    .filter((t) => !t.isResolved && !t.isOutdated)
+    .filter((t) => !t.isResolved && !t.isOutdated && !isAddressed(t.body))
     .map((t) => ({
       author: normalizeLogin(t.author),
       path: t.path,

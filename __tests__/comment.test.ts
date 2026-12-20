@@ -9,6 +9,8 @@ const hold = (overrides: Partial<Decision>): Decision => ({
   reason: 'x',
   waitingFor: [],
   open: [],
+  notes: [],
+  summaries: [],
   ...overrides,
 })
 
@@ -34,6 +36,22 @@ describe('waitingComment', () => {
     expect(body).toContain('Waiting for copilot to review the latest commit.')
     expect(body).toContain('re-request its review')
     expect(body).not.toContain('still open')
+  })
+
+  it('says when a reviewer may not review by itself, and links review summaries', () => {
+    const body = waitingComment(
+      hold({
+        waitingFor: ['coderabbitai'],
+        notes: [{ reviewer: 'coderabbitai', note: 'Review skipped: manual review required.' }],
+        summaries: [{ reviewer: 'coderabbitai', url: 'https://x/r' }],
+      }),
+      HEAD,
+    )
+    expect(body).toContain('- **coderabbitai**: Review skipped: manual review required.')
+    expect(body).toContain('1. Ask coderabbitai to review this commit')
+    expect(body).not.toContain('3. Need full CI now anyway?')
+    expect(body).toContain('[coderabbitai](https://x/r)')
+    expect(body).not.toContain('re-request its review')
   })
 })
 

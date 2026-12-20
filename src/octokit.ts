@@ -80,6 +80,8 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
         userType: r.user?.type ?? 'User',
         commitId: r.commit_id ?? null,
         state: r.state,
+        body: r.body ?? '',
+        url: r.html_url ?? '',
       }))
     },
 
@@ -122,6 +124,7 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
         appSlug: c.app?.slug ?? '',
         status: c.status,
         conclusion: c.conclusion ?? null,
+        title: c.output?.title ?? null,
       }))
     },
 
@@ -164,6 +167,15 @@ export function createApi(octokit: Octokit, owner: string, repo: string): GitHub
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 })
       const match = comments.find((c) => c.body?.includes(marker))
       return match ? { id: match.id, body: match.body ?? '', url: match.html_url } : undefined
+    },
+
+    async listComments(n) {
+      const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 })
+      return comments.map((c) => ({ id: c.id, login: c.user?.login ?? '', userType: c.user?.type ?? 'User', body: c.body ?? '' }))
+    },
+
+    async deleteComment(id) {
+      await octokit.rest.issues.deleteComment({ ...base, comment_id: id })
     },
 
     async createComment(n, body) {

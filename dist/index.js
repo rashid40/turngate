@@ -24686,10 +24686,12 @@ function parseConfig(input) {
   else aiReviewers = [...new Set(splitList(reviewersRaw).map(normalizeLogin))];
   const ignoreRaw = input("ignore_paths");
   const jobStatus = input("job_status").trim();
+  const reviewCommand = input("review_command").trim();
   return {
     aiReviewers,
     ignorePaths: ignoreRaw.trim() === "" ? [] : splitList(ignoreRaw),
-    jobStatus: jobStatus === "" ? void 0 : jobStatus
+    jobStatus: jobStatus === "" ? void 0 : jobStatus,
+    reviewCommand: reviewCommand === "" ? void 0 : reviewCommand
   };
 }
 
@@ -24736,7 +24738,9 @@ function createApi(octokit, owner, repo) {
         login: r.user?.login ?? "",
         userType: r.user?.type ?? "User",
         commitId: r.commit_id ?? null,
-        state: r.state
+        state: r.state,
+        body: r.body ?? "",
+        url: r.html_url ?? ""
       }));
     },
     async listReviewThreads(n) {
@@ -24775,7 +24779,8 @@ function createApi(octokit, owner, repo) {
         name: c.name,
         appSlug: c.app?.slug ?? "",
         status: c.status,
-        conclusion: c.conclusion ?? null
+        conclusion: c.conclusion ?? null,
+        title: c.output?.title ?? null
       }));
     },
     async listPullCommitShas(n) {
@@ -24812,6 +24817,13 @@ function createApi(octokit, owner, repo) {
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 });
       const match = comments.find((c) => c.body?.includes(marker));
       return match ? { id: match.id, body: match.body ?? "", url: match.html_url } : void 0;
+    },
+    async listComments(n) {
+      const comments = await octokit.paginate(octokit.rest.issues.listComments, { ...base, issue_number: n, per_page: 100 });
+      return comments.map((c) => ({ id: c.id, login: c.user?.login ?? "", userType: c.user?.type ?? "User", body: c.body ?? "" }));
+    },
+    async deleteComment(id) {
+      await octokit.rest.issues.deleteComment({ ...base, comment_id: id });
     },
     async createComment(n, body) {
       const { data } = await octokit.rest.issues.createComment({ ...base, issue_number: n, body });
@@ -24851,16 +24863,31 @@ function waitingComment(decision, headSha) {
   if (decision.waitingFor.length > 0) {
     lines.push(`**Waiting for ${decision.waitingFor.join(", ")} to review the latest commit.**`, "");
   }
+  if (decision.notes.length > 0) {
+    lines.push("**It may not review by itself:**", "");
+    for (const n of decision.notes) lines.push(`- **${n.reviewer}**: ${n.note}`);
+    lines.push("");
+  }
+  if (decision.summaries.length > 0) {
+    const links = decision.summaries.map((s) => `[${s.reviewer}](${s.url})`).join(", ");
+    lines.push(`Review summaries may list more notes. They never block CI: ${links}.`, "");
+  }
   lines.push("**What to do:**", "");
-  if (decision.open.length > 0) {
+  if (decision.notes.length > 0) {
     lines.push(
-      "1. Fix a comment and push. A comment counts as fixed once the code under it changes.",
+      `1. Ask ${decision.notes.map((n) => n.reviewer).join(", ")} to review this commit (for CodeRabbit, comment \`@coderabbitai review\`).`,
+      `2. Out of reviews, or can't wait? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\` to run full CI without that review.`
+    );
+  } else if (decision.open.length > 0) {
+    lines.push(
+      "1. Fix a comment and push. A comment counts as fixed once the code under it changes, or once the reviewer marks it as addressed.",
       `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment \`${RUN_COMMAND}\`.`
     );
   } else {
     lines.push("1. Nothing. Full CI starts by itself once the review arrives.", "2. If the reviewer does not review new pushes by itself, re-request its review.");
   }
-  lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`, "");
+  if (decision.notes.length === 0) lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`);
+  lines.push("");
   lines.push("Full CI runs by itself once every AI reviewer has reviewed the latest commit and no AI comments are open.");
   return lines.join("\n");
 }
@@ -24944,11 +24971,19 @@ function expectedReviewers(config, facts) {
   }
   return found.sort();
 }
+function latestSummaries(reviews, expected) {
+  const out = [];
+  for (const e of expected) {
+    const r = reviews.filter((x) => x.summaryUrl !== void 0 && sameReviewer(e, x.reviewer)).at(-1);
+    if (r) out.push({ reviewer: e, url: r.summaryUrl });
+  }
+  return out;
+}
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 function result(run, state, reason, extra = {}) {
-  return { run, state, reason, waitingFor: [], open: [], ...extra };
+  return { run, state, reason, waitingFor: [], open: [], notes: [], summaries: [], ...extra };
 }
 function decide(facts, config) {
   if (!facts.isPullRequest) {
@@ -24983,11 +25018,18 @@ function decide(facts, config) {
   const open2 = facts.openComments.filter((c) => expected.some((e) => sameReviewer(e, c.author)));
   const waitingFor = expected.filter((e) => !facts.doneSignals.some((d) => sameReviewer(e, d)));
   if (open2.length > 0 || waitingFor.length > 0) {
+    const notes = facts.reviewerNotes.filter((n) => waitingFor.some((w) => sameReviewer(w, n.reviewer)));
     const parts = [];
     if (open2.length > 0) parts.push(`${plural(open2.length, "AI comment")} open`);
     if (waitingFor.length > 0) parts.push(`waiting for ${waitingFor.join(", ")} to review the latest commit`);
     const text = parts.join(", ");
-    return result(false, "pending", `${text.charAt(0).toUpperCase()}${text.slice(1)}.`, { waitingFor, open: open2 });
+    const stuck = notes.length > 0 ? ` ${notes.map((n) => n.reviewer).join(", ")} may not review it by itself.` : "";
+    return result(false, "pending", `${text.charAt(0).toUpperCase()}${text.slice(1)}.${stuck}`, {
+      waitingFor,
+      open: open2,
+      notes,
+      summaries: latestSummaries(facts.reviews, expected)
+    });
   }
   return result(true, "pending", `Review round finished, no AI comments open: ${RUNNING_PHRASE}.`);
 }
@@ -25000,7 +25042,8 @@ function toReviews(raw) {
     reviewer: normalizeLogin(r.login),
     isBot: r.userType === "Bot",
     commitId: r.commitId,
-    state: r.state
+    state: r.state,
+    ...r.body.trim() !== "" && r.url !== "" ? { summaryUrl: r.url } : {}
   }));
 }
 function collectDoneSignals(headSha, reviews, checkRuns) {
@@ -25013,6 +25056,25 @@ function collectDoneSignals(headSha, reviews, checkRuns) {
   }
   out.delete("");
   return [...out].sort();
+}
+var LIMIT_PHRASES = ["review limit reached", "rate limit exceeded"];
+function collectReviewerNotes(checkRuns, comments) {
+  const notes = [];
+  const add = (reviewer, note) => {
+    if (reviewer !== "" && !notes.some((n) => sameReviewer(n.reviewer, reviewer))) notes.push({ reviewer, note });
+  };
+  for (const c of checkRuns) {
+    if (c.status === "completed" && NOT_REVIEWED.has(c.conclusion ?? "")) {
+      add(normalizeSignal(c.appSlug || c.name), c.title?.trim() || `Its check on this commit was ${c.conclusion}.`);
+    }
+  }
+  const latest = /* @__PURE__ */ new Map();
+  for (const c of comments) if (c.userType === "Bot") latest.set(normalizeLogin(c.login), c);
+  for (const [login, c] of latest) {
+    const text = cutBlocks(c.body, "<!--", "-->").toLowerCase();
+    if (LIMIT_PHRASES.some((p) => text.includes(p))) add(login, "It says it has hit its review limit for now.");
+  }
+  return notes;
 }
 function cutBlocks(text, open2, close) {
   let out = text;
@@ -25038,8 +25100,12 @@ function summarize(body, max = 100) {
   const line = text.split("\n").filter((l) => !/^\s*_[^_]+_\s*$/.test(l)).filter((l) => !l.includes(" \xB7 ")).map((l) => l.replace(/^[\s>#*_`-]+|[\s*_`]+$/g, "").trim()).find((l) => l.length > 0) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
 }
+var ADDRESSED = /addressed in commits?\s+[0-9a-f]{7,40}/i;
+function isAddressed(body) {
+  return ADDRESSED.test(cutBlocks(body, "<!--", "-->"));
+}
 function openComments(threads) {
-  return threads.filter((t) => !t.isResolved && !t.isOutdated).map((t) => ({
+  return threads.filter((t) => !t.isResolved && !t.isOutdated && !isAddressed(t.body)).map((t) => ({
     author: normalizeLogin(t.author),
     path: t.path,
     line: t.line,
@@ -25094,13 +25160,14 @@ async function optional(log, what, fn) {
 }
 async function gatherFacts(api, prNumber, config, log, pull) {
   pull ??= await api.getPull(prNumber);
-  const [rawReviews, threads, recentBots, checkRuns, changed, current] = await Promise.all([
+  const [rawReviews, threads, recentBots, checkRuns, changed, current, comments] = await Promise.all([
     api.listReviews(prNumber),
     api.listReviewThreads(prNumber),
     config.aiReviewers === "auto" ? optional(log, "recent PR reviewers", () => api.listRecentReviewerBots()) : Promise.resolve([]),
     optional(log, 'check runs (add "checks: read")', () => api.listCheckRuns(pull.headSha)),
     changedSinceLastPass(api, prNumber, pull.headSha, STATUS_CONTEXT),
-    api.getStatus(pull.headSha, STATUS_CONTEXT)
+    api.getStatus(pull.headSha, STATUS_CONTEXT),
+    optional(log, "PR comments", () => api.listComments(prNumber))
   ]);
   const reviews = toReviews(rawReviews);
   return {
@@ -25113,9 +25180,20 @@ async function gatherFacts(api, prNumber, config, log, pull) {
     requestedBots: pull.requestedBots,
     doneSignals: collectDoneSignals(pull.headSha, reviews, checkRuns),
     openComments: openComments(threads),
+    reviewerNotes: collectReviewerNotes(checkRuns, comments),
     alreadyRunning: current?.state === "pending" && current.description.includes(RUNNING_PHRASE),
     changedSinceLastPass: changed
   };
+}
+var ASK_MARKER = "<!-- turngate:ask";
+async function askForReview(api, prNumber, command, headSha) {
+  const tag = `${ASK_MARKER} ${headSha} -->`;
+  const asks = (await api.listComments(prNumber)).filter((c) => c.body.includes(ASK_MARKER));
+  if (asks.some((c) => c.body.includes(tag))) return;
+  for (const c of asks) await api.deleteComment(c.id);
+  await api.createComment(prNumber, `${command}
+
+${tag}`);
 }
 async function upsertComment(api, prNumber, body, createIfMissing) {
   const existing = await api.findComment(prNumber, COMMENT_MARKER);
@@ -25179,6 +25257,10 @@ async function gate(api, ctx, config, log, facts, prNumber, sha) {
   const copilotRequested = facts.requestedBots.some((b) => sameReviewer("copilot", b));
   if (!decision.run && decision.open.length === 0 && copilotMissing && !copilotRequested) {
     await attempt(log, "request a Copilot review", () => api.requestCopilotReview(prNumber));
+  }
+  if (!decision.run && decision.waitingFor.length > 0 && config.reviewCommand !== void 0) {
+    const command = config.reviewCommand;
+    await attempt(log, "post the review request", () => askForReview(api, prNumber, command, facts.headSha));
   }
   return { run: decision.run, reason: decision.reason, open: decision.open, sha };
 }

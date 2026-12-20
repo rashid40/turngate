@@ -8,6 +8,20 @@ export interface Review {
   /** Commit the review was made on. */
   commitId: string
   state: string
+  /** Link to the review, when it has summary text (it may hold notes that are not threads). */
+  summaryUrl?: string
+}
+
+/** Why a reviewer may not review the latest commit on its own. */
+export interface ReviewerNote {
+  reviewer: string
+  note: string
+}
+
+/** Link to an AI reviewer's latest review summary. */
+export interface ReviewSummary {
+  reviewer: string
+  url: string
 }
 
 /** An AI review comment whose conversation is still open. */
@@ -38,6 +52,8 @@ export interface Facts {
   doneSignals: string[]
   /** Review conversations that are not resolved and whose code has not changed. */
   openComments: OpenComment[]
+  /** Reviewers whose check was skipped on the head commit, or who said they are out of quota. */
+  reviewerNotes: ReviewerNote[]
   /** True when TurnGate already started full CI for this exact commit. */
   alreadyRunning: boolean
   /**
@@ -58,6 +74,10 @@ export interface Decision {
   waitingFor: string[]
   /** AI comments still open. */
   open: OpenComment[]
+  /** Notes on reviewers in waitingFor that may never review by themselves. */
+  notes: ReviewerNote[]
+  /** Latest review summary of each AI reviewer, for notes outside the diff. */
+  summaries: ReviewSummary[]
 }
 
 /** Every reason that starts a run contains this phrase. */
@@ -100,12 +120,22 @@ export function expectedReviewers(config: Config, facts: Pick<Facts, 'reviews' |
   return found.sort()
 }
 
+/** The newest review with summary text from each expected reviewer. */
+function latestSummaries(reviews: readonly Review[], expected: readonly string[]): ReviewSummary[] {
+  const out: ReviewSummary[] = []
+  for (const e of expected) {
+    const r = reviews.filter((x) => x.summaryUrl !== undefined && sameReviewer(e, x.reviewer)).at(-1)
+    if (r) out.push({ reviewer: e, url: r.summaryUrl as string })
+  }
+  return out
+}
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
 function result(run: boolean, state: Decision['state'], reason: string, extra: Partial<Decision> = {}): Decision {
-  return { run, state, reason, waitingFor: [], open: [], ...extra }
+  return { run, state, reason, waitingFor: [], open: [], notes: [], summaries: [], ...extra }
 }
 
 /**
@@ -159,11 +189,18 @@ export function decide(facts: Facts, config: Config): Decision {
   const waitingFor = expected.filter((e) => !facts.doneSignals.some((d) => sameReviewer(e, d)))
 
   if (open.length > 0 || waitingFor.length > 0) {
+    const notes = facts.reviewerNotes.filter((n) => waitingFor.some((w) => sameReviewer(w, n.reviewer)))
     const parts: string[] = []
     if (open.length > 0) parts.push(`${plural(open.length, 'AI comment')} open`)
     if (waitingFor.length > 0) parts.push(`waiting for ${waitingFor.join(', ')} to review the latest commit`)
     const text = parts.join(', ')
-    return result(false, 'pending', `${text.charAt(0).toUpperCase()}${text.slice(1)}.`, { waitingFor, open })
+    const stuck = notes.length > 0 ? ` ${notes.map((n) => n.reviewer).join(', ')} may not review it by itself.` : ''
+    return result(false, 'pending', `${text.charAt(0).toUpperCase()}${text.slice(1)}.${stuck}`, {
+      waitingFor,
+      open,
+      notes,
+      summaries: latestSummaries(facts.reviews, expected),
+    })
   }
 
   return result(true, 'pending', `Review round finished, no AI comments open: ${RUNNING_PHRASE}.`)

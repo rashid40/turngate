@@ -26,17 +26,32 @@ export function waitingComment(decision: Decision, headSha: string): string {
   if (decision.waitingFor.length > 0) {
     lines.push(`**Waiting for ${decision.waitingFor.join(', ')} to review the latest commit.**`, '')
   }
+  if (decision.notes.length > 0) {
+    lines.push('**It may not review by itself:**', '')
+    for (const n of decision.notes) lines.push(`- **${n.reviewer}**: ${n.note}`)
+    lines.push('')
+  }
+  if (decision.summaries.length > 0) {
+    const links = decision.summaries.map((s) => `[${s.reviewer}](${s.url})`).join(', ')
+    lines.push(`Review summaries may list more notes. They never block CI: ${links}.`, '')
+  }
 
   lines.push('**What to do:**', '')
-  if (decision.open.length > 0) {
+  if (decision.notes.length > 0) {
     lines.push(
-      '1. Fix a comment and push. A comment counts as fixed once the code under it changes.',
+      `1. Ask ${decision.notes.map((n) => n.reviewer).join(', ')} to review this commit (for CodeRabbit, comment \`@coderabbitai review\`).`,
+      `2. Out of reviews, or can't wait? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\` to run full CI without that review.`,
+    )
+  } else if (decision.open.length > 0) {
+    lines.push(
+      '1. Fix a comment and push. A comment counts as fixed once the code under it changes, or once the reviewer marks it as addressed.',
       `2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment \`${RUN_COMMAND}\`.`,
     )
   } else {
     lines.push('1. Nothing. Full CI starts by itself once the review arrives.', '2. If the reviewer does not review new pushes by itself, re-request its review.')
   }
-  lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`, '')
+  if (decision.notes.length === 0) lines.push(`3. Need full CI now anyway? Comment \`${RUN_COMMAND}\` or add the label \`${RUN_LABEL}\`.`)
+  lines.push('')
   lines.push('Full CI runs by itself once every AI reviewer has reviewed the latest commit and no AI comments are open.')
   return lines.join('\n')
 }

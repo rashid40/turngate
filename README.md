@@ -15,6 +15,8 @@ A 15-minute pipeline, one AI reviewer, 3 fix pushes:
 - **Without TurnGate:** 4 full runs = **60 min**
 - **With TurnGate:** 7 short runs of about 1 min while the round is going, then 1 full run = **about 22 min**
 
+The saving comes from your slow steps. Each held run still starts the job, so if your whole CI takes 2 minutes, TurnGate saves little.
+
 ## Options
 
 Everything is optional. Most people set nothing.
@@ -23,6 +25,7 @@ Everything is optional. Most people set nothing.
 |---|---|---|---|
 | `ai_reviewers` | input | AI reviewers to wait for, e.g. `coderabbitai, copilot`. `none` never waits. | `auto` (detected) |
 | `ignore_paths` | input | Changes only to these files never need full CI again. | `**/*.md, docs/**` |
+| `review_command` | input | Comment to post once per new commit for a reviewer that only reviews when asked, e.g. `@coderabbitai review`. | none |
 | `job_status` | input | Report step only: `${{ job.status }}`. | |
 | `run` | output | `true` when the round is over and full CI should run. | |
 | `reason` | output | One line saying why. | |
@@ -115,7 +118,7 @@ Then make **`turngate`** a required check in your branch rules. The job itself i
 
 - **A push:** the AI reviewer has not seen the new commit yet, so the slow steps are skipped.
 - **The AI review arrives:** if it left comments, the slow steps are skipped again, because fixes are coming.
-- **A comment counts as done** when the code under it changes (fixed) or its conversation is resolved (skipped on purpose).
+- **A comment counts as done** when the code under it changes (fixed), the reviewer marks it as addressed (CodeRabbit adds "✅ Addressed in commit …" when a fix lands somewhere else), or its conversation is resolved (skipped on purpose).
 - **When every AI reviewer has reviewed the latest commit and no AI comments are open, full CI runs once.**
 
 A few shortcuts: draft PRs wait until they are marked ready. If the same code already passed, `turngate` goes green without running again. Pushes to `main` always run full CI.
@@ -132,11 +135,15 @@ TurnGate keeps **one comment** on the PR and edits it as things change. It is wr
 > - [ ] [`src/db.ts:10`](#) **coderabbitai**: Close the connection.
 >
 > **What to do:**
-> 1. Fix a comment and push. A comment counts as fixed once the code under it changes.
+> 1. Fix a comment and push. A comment counts as fixed once the code under it changes, or once the reviewer marks it as addressed.
 > 2. Skipping a comment on purpose? Resolve its conversation. Resolving alone does not start CI, so if nothing else is left, comment `/turngate run`.
 > 3. Need full CI now anyway? Comment `/turngate run` or add the label `turngate:run`.
 
 Then it changes to "full CI is running", and finally "passed" or "failed".
+
+**If a reviewer may not review by itself**, the comment says why: its check on the commit was skipped (for example *"Review skipped: manual review required"*) or it posted that it hit its review limit. It then tells you to ask the reviewer again or comment `/turngate run`.
+
+**Notes outside the diff:** some reviewers put extra findings in the review summary instead of conversations (CodeRabbit's "Additional comments" and "Nitpicks"). They never block CI, and the comment links each reviewer's latest summary so they aren't missed.
 
 **Run full CI now:** comment **`/turngate run`** on the PR, or add the label **`turngate:run`** (TurnGate removes it again, so it works as a one-time button). TurnGate reacts with 🚀 to the comment.
 For safety, the comment only works for people with write access and on PRs from the same repo, not forks.
@@ -153,7 +160,7 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 
 ## Reviewer setup
 
-- **CodeRabbit:** works as is. It reviews every push.
+- **CodeRabbit:** works as is when it reviews every push. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then set `review_command: "@coderabbitai review"` so TurnGate asks once per new commit. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
 - **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.
@@ -161,7 +168,10 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 ## FAQ
 
 **What if the AI reviewer never answers?**
-`turngate` stays pending and the comment says who it is waiting for. Comment `/turngate run`. There are no timers, because a timer would need a scheduled workflow that costs minutes.
+`turngate` stays pending and the comment says who it is waiting for, and why if the reviewer skipped the commit or ran out of reviews. Comment `/turngate run`. There are no timers, because a timer would need a scheduled workflow that costs minutes.
+
+**Where does a `/turngate run` job show up?**
+GitHub runs comment-triggered workflows on the default branch, so that job is listed under the default branch's latest commit, not the PR's. The `turngate` check on the PR still shows its result, which is why `turngate` is the check to require.
 
 **What do the short runs cost?**
 On private repos GitHub bills each job at least 1 minute, so a skipped run costs about 1 minute instead of your full pipeline. On public repos Actions is free.

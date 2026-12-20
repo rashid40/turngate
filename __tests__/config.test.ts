@@ -23,6 +23,11 @@ describe('parseConfig', () => {
     expect(c.ignorePaths).toEqual(['*.md', 'docs/**'])
     expect(c.jobStatus).toBe('success')
   })
+
+  it('reads the review command', () => {
+    expect(parseConfig(read({ review_command: ' @coderabbitai review ' })).reviewCommand).toBe('@coderabbitai review')
+    expect(parseConfig(read({})).reviewCommand).toBeUndefined()
+  })
 })
 
 describe('isRunCommand', () => {

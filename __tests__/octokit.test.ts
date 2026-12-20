@@ -13,6 +13,7 @@ function fakeOctokit(data: Record<string, unknown> = {}) {
       createComment: vi.fn(async () => ({ data: data.created })),
       updateComment: vi.fn(async () => ({})),
       removeLabel: vi.fn(async () => ({})),
+      deleteComment: vi.fn(async () => ({})),
     },
     reactions: { createForIssueComment: vi.fn(async () => ({})) },
     checks: { listForRef: vi.fn(async () => ({ data: data.checks })) },
@@ -64,13 +65,13 @@ describe('createApi', () => {
   it('listReviews maps users and missing fields', async () => {
     const { api } = fakeOctokit({
       reviews: [
-        { user: { login: 'bot[bot]', type: 'Bot' }, commit_id: 'c', state: 'COMMENTED' },
-        { user: null, commit_id: null, state: 'APPROVED' },
+        { user: { login: 'bot[bot]', type: 'Bot' }, commit_id: 'c', state: 'COMMENTED', body: 'Summary', html_url: 'r1' },
+        { user: null, commit_id: null, state: 'APPROVED', body: null, html_url: null },
       ],
     })
     expect(await api.listReviews(1)).toEqual([
-      { login: 'bot[bot]', userType: 'Bot', commitId: 'c', state: 'COMMENTED' },
-      { login: '', userType: 'User', commitId: null, state: 'APPROVED' },
+      { login: 'bot[bot]', userType: 'Bot', commitId: 'c', state: 'COMMENTED', body: 'Summary', url: 'r1' },
+      { login: '', userType: 'User', commitId: null, state: 'APPROVED', body: '', url: '' },
     ])
   })
 
@@ -113,13 +114,13 @@ describe('createApi', () => {
   it('listCheckRuns maps app slugs', async () => {
     const { api } = fakeOctokit({
       checks: { check_runs: [
-          { name: 'CodeRabbit', app: { slug: 'coderabbitai' }, status: 'completed', conclusion: 'success' },
+          { name: 'CodeRabbit', app: { slug: 'coderabbitai' }, status: 'completed', conclusion: 'success', output: { title: 'Finished' } },
           { name: 'x', app: null, status: 'queued', conclusion: null },
         ] },
     })
     expect(await api.listCheckRuns('s')).toEqual([
-      { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success' },
-      { name: 'x', appSlug: '', status: 'queued', conclusion: null },
+      { name: 'CodeRabbit', appSlug: 'coderabbitai', status: 'completed', conclusion: 'success', title: 'Finished' },
+      { name: 'x', appSlug: '', status: 'queued', conclusion: null, title: null },
     ])
   })
 
@@ -171,6 +172,21 @@ describe('createApi', () => {
     expect(await api.createComment(1, 'b')).toEqual({ id: 5, body: '', url: 'u5' })
     await api.updateComment(2, 'new')
     expect(rest.issues.updateComment).toHaveBeenCalledWith({ owner: 'o', repo: 'r', comment_id: 2, body: 'new' })
+  })
+
+  it('lists and deletes PR comments', async () => {
+    const { api, rest } = fakeOctokit({
+      issueComments: [
+        { id: 1, body: null, user: null },
+        { id: 2, body: 'hi', user: { login: 'coderabbitai[bot]', type: 'Bot' } },
+      ],
+    })
+    expect(await api.listComments(1)).toEqual([
+      { id: 1, login: '', userType: 'User', body: '' },
+      { id: 2, login: 'coderabbitai[bot]', userType: 'Bot', body: 'hi' },
+    ])
+    await api.deleteComment(2)
+    expect(rest.issues.deleteComment).toHaveBeenCalledWith({ owner: 'o', repo: 'r', comment_id: 2 })
   })
 
   it('removes labels and requests Copilot reviews', async () => {

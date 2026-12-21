@@ -5,6 +5,7 @@
 [![CI](https://github.com/rashid40/turngate/actions/workflows/ci.yml/badge.svg)](https://github.com/rashid40/turngate/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/rashid40/turngate/actions/workflows/codeql.yml/badge.svg)](https://github.com/rashid40/turngate/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rashid40/turngate/badge)](https://scorecard.dev/viewer/?uri=github.com/rashid40/turngate)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18479/badge)](https://www.bestpractices.dev/projects/18479)
 
 An AI reviewer comments, the dev or agent pushes a fix, and full CI runs again. Then again for the next fix. TurnGate is a step you add to your existing CI job. It skips the slow steps while the review round is still going and runs them once when it is over.
 

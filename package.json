@@ -1,6 +1,6 @@
 {
   "name": "turngate",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "CI gate for AI review rounds: run your pipeline once per round, not on every push.",
   "license": "MIT",

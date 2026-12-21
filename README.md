@@ -161,7 +161,7 @@ nothing, comment `/turngate run`. Never push empty commits to restart CI.
 
 ## Reviewer setup
 
-- **CodeRabbit:** works as is when it reviews every push. When it finds nothing, it posts no GitHub review and only finishes its check; the `check_run` trigger in the Quick start is what lets TurnGate notice that. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit; when it hits it, the TurnGate comment says so.
+- **CodeRabbit:** works as is when it reviews every push. When it finds nothing, it posts no GitHub review and only finishes its check; the `check_run` trigger in the Quick start is what lets TurnGate notice that. On public repos with fewer than 10 stars, or with auto review turned off, it only reviews when asked. Then comment `@coderabbitai review` (or tick its *Trigger review* box) after each push; the TurnGate comment reminds you. TurnGate can't ask for you, because CodeRabbit ignores requests from the Actions bot. On the free plan CodeRabbit also has an hourly review limit. It reports that by editing an earlier comment, and edits don't start workflows, so the TurnGate comment only mentions the limit the next time TurnGate runs. If a review you asked for doesn't come, check CodeRabbit's comment and use `/turngate run`.
 - **Copilot:** turn on *Automatically request Copilot code review* with **Review new pushes** in your repo's rules, so Copilot reviews each new commit. If it's off, TurnGate asks Copilot for a review itself once no comments are open and Copilot hasn't seen the latest commit; if GitHub refuses, the comment asks you to re-request it.
 - **Sonar AI code review** that runs inside your CI scan: it is one of your slow steps, so don't list it in `ai_reviewers`.
 - **Reviewers that only post a summary comment**, with no review: TurnGate can't tell when they are done. Use `/turngate run`, or leave them out.
@@ -193,6 +193,9 @@ TurnGate posts the `turngate` commit status, which needs `statuses: write`. It o
 
 **Which comments count as `/turngate run`?**
 Only a comment whose first line is `/turngate run`, optionally followed by a space and more text, from someone with write access. `/turngate running` or a quote of the command does not count. The job's `if:` is a cheap pre-filter; TurnGate checks again.
+
+**Can TurnGate mark a draft PR ready when the round is done?**
+Not yet. Today full CI waits while a PR is a draft and the round starts when it is marked ready. Running the round on drafts and marking them ready once full CI passes is planned as an opt-in.
 
 **Pull requests from forks?**
 GitHub gives fork PRs a read-only token, so TurnGate can't post its check or comment there. It logs a warning and the job goes on. If you get many fork PRs, don't make `turngate` required.
